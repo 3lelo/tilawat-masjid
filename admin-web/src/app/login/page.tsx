@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase, isDemoMode } from '@/lib/supabaseClient';
-import { LogIn, ShieldAlert, CheckCircle2, Phone, Facebook } from 'lucide-react';
+import { LogIn, ShieldAlert, Phone, Facebook, Loader2 } from 'lucide-react';
+import { BrandMark, Lattice, Rosette } from '@/components/Brand';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -79,97 +80,46 @@ export default function LoginPage() {
   };
 
   return (
-    <main style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
-      <div className="card" style={{ maxWidth: '440px', width: '100%', textAlign: 'center' }}>
-        <div style={{
-          width: '70px',
-          height: '70px',
-          borderRadius: '35px',
-          backgroundColor: 'var(--surface-secondary)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          margin: '0 auto 16px',
-          color: 'var(--primary-color)'
-        }}>
-          <LogIn size={32} />
+    <main className="center-screen">
+      <div className="page-wash" style={{ height: '100%' }}>
+        <Lattice id="login-lattice" />
+      </div>
+
+      <div className="card auth-card" style={{ position: 'relative' }}>
+        <div style={{ position: 'relative', width: 160, height: 160, display: 'grid', placeItems: 'center' }}>
+          <Rosette size={160} />
+          <BrandMark size={84} />
         </div>
 
-        <h1 style={{ fontSize: '22px', fontWeight: 700, marginBottom: '8px' }}>
-          لوحة تحكم تلاوات المسجد الكبير
-        </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '14px', marginBottom: '24px', lineHeight: '22px' }}>
-          تسجيل الدخول مخصص للمشرفين والمسؤولين عن نشر وإدارة المحتوى الصوتي والمرئي.
-        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span className="t-overline">لوحة التحكم</span>
+          <h1 className="t-title">تلاوات المسجد الكبير</h1>
+          <p className="muted" style={{ fontSize: 14 }}>
+            الدخول مخصص للمشرفين المسؤولين عن نشر وإدارة التسجيلات والمقاطع.
+          </p>
+        </div>
 
         {errorMsg && (
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            backgroundColor: 'var(--danger-bg)',
-            color: 'var(--danger-color)',
-            padding: '12px 16px',
-            borderRadius: 'var(--radius-md)',
-            marginBottom: '20px',
-            fontSize: '13px',
-            textAlign: 'right'
-          }}>
-            <ShieldAlert size={20} style={{ flexShrink: 0 }} />
+          <div className="alert" role="alert">
+            <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 2 }} />
             <span>{errorMsg}</span>
           </div>
         )}
 
-        <button
-          onClick={handleGoogleLogin}
-          disabled={loading}
-          className="btn btn-primary"
-          style={{ width: '100%', fontSize: '15px' }}
-        >
-          <LogIn size={18} />
-          <span>{loading ? 'جاري التحقق...' : 'تسجيل الدخول بحساب Google'}</span>
+        <button onClick={handleGoogleLogin} disabled={loading} className="btn btn-primary btn-block">
+          {loading ? <Loader2 size={18} className="spin" /> : <LogIn size={18} />}
+          <span>{loading ? 'جارٍ التحقق…' : 'الدخول بحساب Google'}</span>
         </button>
 
-        <div style={{
-          marginTop: '28px',
-          paddingTop: '20px',
-          borderTop: '1px solid var(--border-light)',
-          fontSize: '13px',
-          color: 'var(--text-muted)',
-        }}>
-          <p style={{ fontWeight: 600, color: 'var(--text-main)', marginBottom: '8px' }}>
-            تطوير وبرمجة: علي عدنان (Ali Adnan)
-          </p>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '16px', flexWrap: 'wrap' }}>
-            <a
-              href="tel:+972595547471"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                color: 'var(--primary-color)',
-                textDecoration: 'none',
-                fontWeight: 600,
-                direction: 'ltr',
-              }}
-            >
-              <Phone size={15} />
+        <div className="credits" style={{ alignItems: 'center', borderTop: '1px solid var(--border-soft)', paddingTop: 16, width: '100%' }}>
+          <span className="t-strong" style={{ color: 'var(--text)' }}>تطوير وبرمجة: علي عدنان (Ali Adnan)</span>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <a href="tel:+972595547471" className="t-num">
+              <Phone size={14} />
               <span>+972 595547471</span>
             </a>
-            <a
-              href="https://www.facebook.com/ali08adnan"
-              target="_blank"
-              rel="noreferrer"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                color: '#1877F2',
-                textDecoration: 'none',
-                fontWeight: 600,
-              }}
-            >
-              <Facebook size={15} />
+            <a href="https://www.facebook.com/ali08adnan" target="_blank" rel="noreferrer">
+              <Facebook size={14} />
               <span>Facebook</span>
             </a>
           </div>
