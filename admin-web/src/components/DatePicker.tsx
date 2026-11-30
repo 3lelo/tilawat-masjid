@@ -33,6 +33,11 @@ const addMonths = (d: Date, n: number) => {
   return new Date(target.getFullYear(), target.getMonth(), Math.min(d.getDate(), last));
 };
 
+/** Compact form for the trigger, e.g. "30 نوفمبر 2026". */
+export function formatArabicShort(d: Date) {
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
 export function formatArabicLong(d: Date) {
   const wd = WEEK.find((w) => w.d === d.getDay())?.full ?? '';
   return `${wd}، ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
@@ -136,6 +141,7 @@ export function DatePicker({ id, value, onChange, disabled, max, label }: DatePi
         className={`select-trigger${open ? ' open' : ''}`}
         aria-haspopup="dialog"
         aria-expanded={open}
+        aria-label={selected ? `${label}: ${formatArabicLong(selected)}` : label}
         disabled={disabled}
         onClick={() => (open ? close() : show())}
         onKeyDown={(e) => {
@@ -147,7 +153,9 @@ export function DatePicker({ id, value, onChange, disabled, max, label }: DatePi
       >
         <span className={`select-value${selected ? '' : ' placeholder'}`}>
           <CalendarDays size={17} aria-hidden="true" style={{ color: 'var(--primary)', flex: 'none' }} />
-          <span className="truncate">{selected ? formatArabicLong(selected) : 'اختر التاريخ'}</span>
+          <span className="truncate" title={selected ? formatArabicLong(selected) : undefined}>
+            {selected ? formatArabicShort(selected) : 'اختر التاريخ'}
+          </span>
         </span>
       </button>
 

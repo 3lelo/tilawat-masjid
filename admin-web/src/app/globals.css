@@ -305,7 +305,7 @@ a { color: var(--primary); }
 .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* ───────── Forms ───────── */
-.field { display: flex; flex-direction: column; gap: 6px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .form { display: flex; flex-direction: column; gap: 16px; }
 .label { font-size: 14px; font-weight: 500; color: var(--text); }
 .label .req { color: var(--blue-text); }
@@ -324,7 +324,8 @@ a { color: var(--primary); }
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-light) 22%, transparent);
 }
 .input:disabled, .select:disabled, .textarea:disabled { background: var(--surface-2); }
-.row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+/* minmax(0, 1fr): columns may shrink below their content, so long values truncate instead of overflowing */
+.row-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 480px) { .row-2 { grid-template-columns: 1fr; } }
 
 /* Segmented choice (folder type) */
@@ -490,7 +491,7 @@ a { color: var(--primary); }
 .breathe { animation: breathe 3.2s var(--ease) infinite; transform-origin: center; }
 
 /* ═════════ Select / dropdown ═════════ */
-.select-wrap { position: relative; }
+.select-wrap { position: relative; min-width: 0; }
 .select-trigger {
   width: 100%; min-height: 48px; padding: 0 14px 0 12px;
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -506,7 +507,7 @@ a { color: var(--primary); }
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-light) 22%, transparent);
 }
 .select-trigger:disabled { background: var(--surface-2); color: var(--text-muted); cursor: not-allowed; }
-.select-value { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.select-value { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; overflow: hidden; }
 .select-value.placeholder { color: var(--text-faint); }
 .select-chevron { color: var(--text-muted); flex: none; transition: transform 0.2s var(--ease); }
 .select-trigger.open .select-chevron { transform: rotate(180deg); color: var(--primary); }
