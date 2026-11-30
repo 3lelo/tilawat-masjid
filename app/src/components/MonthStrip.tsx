@@ -96,7 +96,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   col: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'flex-end', gap: 6, minHeight: 96 },
-  count: { fontSize: 10, lineHeight: 12, fontVariant: ['tabular-nums'] },
+  count: { fontSize: 10, lineHeight: 17, fontVariant: ['tabular-nums'] },
   bar: { width: 12, borderRadius: 6 },
   num: { width: 26, height: 26, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
 });

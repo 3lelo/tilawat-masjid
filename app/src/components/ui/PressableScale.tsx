@@ -1,6 +1,30 @@
 import React, { useState } from 'react';
-import { Animated, Pressable, PressableProps, StyleProp, ViewStyle } from 'react-native';
+import { Animated, Pressable, PressableProps, StyleProp, StyleSheet, ViewStyle } from 'react-native';
 import { motion } from '../../theme/tokens';
+
+/**
+ * Style keys that position/size the element *within its parent*. They must
+ * live on the outer Pressable — the node the parent actually lays out.
+ * (On the inner view, `flex: 1` inside the Pressable's column becomes a
+ * zero flex-basis that overrides `height`, collapsing e.g. dialog buttons.)
+ */
+const OUTER_KEYS = new Set<string>([
+  'flex', 'flexGrow', 'flexShrink', 'flexBasis', 'alignSelf',
+  'width', 'minWidth', 'maxWidth',
+  'margin', 'marginTop', 'marginBottom', 'marginLeft', 'marginRight', 'marginStart', 'marginEnd',
+  'marginHorizontal', 'marginVertical',
+  'position', 'top', 'bottom', 'left', 'right', 'start', 'end', 'zIndex',
+]);
+
+function splitStyle(style: StyleProp<ViewStyle>) {
+  const flat = (StyleSheet.flatten(style) ?? {}) as Record<string, unknown>;
+  const outer: Record<string, unknown> = {};
+  const inner: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(flat)) (OUTER_KEYS.has(k) ? outer : inner)[k] = v;
+  // When the outer node is stretched by flex, let the inner view fill it.
+  if (outer.flex !== undefined || outer.flexGrow !== undefined) inner.flexGrow = 1;
+  return { outer: outer as ViewStyle, inner: inner as ViewStyle };
+}
 
 interface PressableScaleProps extends Omit<PressableProps, 'style'> {
   style?: StyleProp<ViewStyle>;
@@ -22,6 +46,7 @@ export const PressableScale: React.FC<PressableScaleProps> = ({
   ...rest
 }) => {
   const v = useState(() => new Animated.Value(0))[0];
+  const { outer, inner } = splitStyle(style);
 
   const to = (toValue: number) =>
     Animated.timing(v, {
@@ -34,6 +59,7 @@ export const PressableScale: React.FC<PressableScaleProps> = ({
   return (
     <Pressable
       {...rest}
+      style={outer}
       onPressIn={(e) => {
         to(1);
         onPressIn?.(e);
@@ -45,7 +71,7 @@ export const PressableScale: React.FC<PressableScaleProps> = ({
     >
       <Animated.View
         style={[
-          style,
+          inner,
           {
             opacity: v.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] }),
             transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, scaleTo] }) }],

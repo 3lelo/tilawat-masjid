@@ -23,8 +23,6 @@ import {
   Filter,
   X,
   Info,
-  Phone,
-  Facebook,
   Library,
   CalendarDays,
   User,
@@ -33,6 +31,12 @@ import {
 import { BrandMark, Lattice, Rosette } from '@/components/Brand';
 import { CoverTile, YearTile } from '@/components/CoverTile';
 import { useFeedback } from '@/components/Feedback';
+import { Select } from '@/components/Select';
+import { DatePicker } from '@/components/DatePicker';
+import { Credits } from '@/components/Credits';
+import { RecordingDetails } from '@/components/RecordingDetails';
+import { useIsMobile } from '@/components/Popover';
+import { DEMO_AUDIO, DEMO_FOLDERS, DEMO_REELS } from '@/lib/demoData';
 import {
   countLabel,
   formatArabicDate,
@@ -47,6 +51,9 @@ import {
 export default function AdminDashboard() {
   const router = useRouter();
   const { toast, confirm } = useFeedback();
+  // Phone layout (matches the CSS breakpoint for the compact recordings list).
+  const isPhone = useIsMobile('(max-width: 960px)');
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'audio' | 'folders' | 'reels'>('audio');
   const [userEmail, setUserEmail] = useState<string>('مدير المسجد');
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
@@ -112,8 +119,12 @@ export default function AdminDashboard() {
             .maybeSingle();
 
           if (profile?.role !== 'admin') {
+            // Signed in, but not an admin → polished Arabic access-denied screen.
+            try {
+              if (session.user.email) sessionStorage.setItem('tilawat-admin-denied-email', session.user.email);
+            } catch {}
             await supabase.auth.signOut();
-            router.replace('/login');
+            router.replace('/login?denied=1');
             return;
           }
         }
@@ -157,6 +168,12 @@ export default function AdminDashboard() {
   };
 
   const loadFolders = async () => {
+    if (isDemoMode) {
+      setFolders(DEMO_FOLDERS);
+      setExpandedFolderIds(new Set(DEMO_FOLDERS.map((f) => f.id)));
+      if (!uploadFolderId) setUploadFolderId(DEMO_FOLDERS[1].id);
+      return;
+    }
     try {
       const { data, error } = await supabase
         .from('folders')
@@ -178,6 +195,10 @@ export default function AdminDashboard() {
   };
 
   const loadAudioFiles = async () => {
+    if (isDemoMode) {
+      setAudioFiles(DEMO_AUDIO);
+      return;
+    }
     try {
       const { data, error } = await supabase
         .from('audio_files')
@@ -193,6 +214,10 @@ export default function AdminDashboard() {
   };
 
   const loadReels = async () => {
+    if (isDemoMode) {
+      setReels(DEMO_REELS);
+      return;
+    }
     try {
       const { data, error } = await supabase
         .from('reels')
@@ -806,13 +831,7 @@ export default function AdminDashboard() {
               <LogOut size={18} />
             </button>
           </div>
-          <div className="credits">
-            <span>تطوير: علي عدنان (Ali Adnan)</span>
-            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-              <a href="tel:+972595547471" className="t-num"><Phone size={13} /><span>+972 595547471</span></a>
-              <a href="https://www.facebook.com/ali08adnan" target="_blank" rel="noreferrer"><Facebook size={13} /><span>Facebook</span></a>
-            </div>
-          </div>
+          <Credits variant="inline" />
         </div>
       </aside>
 
@@ -910,18 +929,25 @@ export default function AdminDashboard() {
                   <div className="row-2">
                     <div className="field">
                       <label className="label" htmlFor="up-folder">المجموعة <span className="req">*</span></label>
-                      <select id="up-folder" value={uploadFolderId} onChange={(e) => setUploadFolderId(e.target.value)} className="select" disabled={isUploading} required>
-                        <option value="">اختر المجموعة</option>
-                        {folderOptions.map(({ folder, depth }) => (
-                          <option key={folder.id} value={folder.id}>
-                            {' '.repeat(depth * 4)}{depth > 0 ? '↳ ' : ''}{folder.name}
-                          </option>
-                        ))}
-                      </select>
+                      <Select
+                        id="up-folder"
+                        label="اختر المجموعة"
+                        placeholder="اختر المجموعة"
+                        value={uploadFolderId}
+                        onChange={setUploadFolderId}
+                        disabled={isUploading}
+                        required
+                        options={folderOptions.map(({ folder, depth }) => ({
+                          value: folder.id,
+                          label: folder.name,
+                          depth,
+                          hint: folder.type === 'year_month' ? 'أرشيف سنوي' : undefined,
+                        }))}
+                      />
                     </div>
                     <div className="field">
                       <label className="label" htmlFor="up-date">تاريخ التسجيل</label>
-                      <input id="up-date" type="date" value={uploadRecordedAt} onChange={(e) => setUploadRecordedAt(e.target.value)} className="input" disabled={isUploading} />
+                      <DatePicker id="up-date" label="تاريخ التسجيل" value={uploadRecordedAt} onChange={setUploadRecordedAt} disabled={isUploading} />
                     </div>
                   </div>
 
@@ -1005,16 +1031,34 @@ export default function AdminDashboard() {
                       const duration = formatDuration(audio.duration_seconds);
 
                       return (
-                        <div key={audio.id} className="row">
-                          <CoverTile seed={audio.folder_id} size={48} radius={12} />
+                        <div
+                          key={audio.id}
+                          className="row rec-row"
+                          {...(isPhone
+                            ? {
+                                role: 'button',
+                                tabIndex: 0,
+                                'aria-label': `${audio.title} — عرض التفاصيل`,
+                                onClick: () => setDetailsId(audio.id),
+                                onKeyDown: (e: React.KeyboardEvent) => {
+                                  if (e.target !== e.currentTarget) return;
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    setDetailsId(audio.id);
+                                  }
+                                },
+                              }
+                            : {})}
+                        >
+                          <span className="rec-cover"><CoverTile seed={audio.folder_id} size={48} radius={12} /></span>
                           <div className="row-body">
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                              <span className="t-item t-strong truncate">{audio.title}</span>
-                              {audio.status === 'ready' && <span className="pill pill-ready"><CheckCircle size={12} />جاهز</span>}
-                              {audio.status === 'processing' && <span className="pill pill-processing"><Clock size={12} />قيد المعالجة</span>}
-                              {audio.status === 'failed' && <span className="pill pill-failed"><AlertTriangle size={12} />فشل</span>}
+                            <div className="rec-title-line">
+                              <span className="t-item t-strong rec-title">{audio.title}</span>
+                              {audio.status === 'ready' && <span className="pill pill-ready rec-detail"><CheckCircle size={12} />جاهز</span>}
+                              {audio.status === 'processing' && <span className="pill pill-processing rec-detail"><Clock size={12} />قيد المعالجة</span>}
+                              {audio.status === 'failed' && <span className="pill pill-failed rec-detail"><AlertTriangle size={12} />فشل</span>}
                             </div>
-                            <div className="row-meta">
+                            <div className="row-meta rec-detail">
                               <span>{audio.speaker}</span>
                               <span className="dot">·</span>
                               <span>{folder?.name || 'مجموعة غير معروفة'}</span>
@@ -1028,12 +1072,13 @@ export default function AdminDashboard() {
                               )}
                             </div>
                             {audio.status === 'processing' && (
-                              <p className="row-note" style={{ color: 'var(--blue-text)' }}>يجري تحويل الملف وضغطه سحابياً (FFmpeg)…</p>
+                              <p className="row-note rec-detail" style={{ color: 'var(--blue-text)' }}>يجري تحويل الملف وضغطه سحابياً (FFmpeg)…</p>
                             )}
-                            {audio.error_message && <p className="row-note err">خطأ المعالجة: {audio.error_message}</p>}
+                            {audio.error_message && <p className="row-note err rec-detail">خطأ المعالجة: {audio.error_message}</p>}
                           </div>
 
-                          <div className="row-actions">
+                          {/* Actions never open the details sheet */}
+                          <div className="row-actions" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                             {(audio.status === 'processing' || audio.status === 'failed') && (
                               <button
                                 onClick={() => handleManualRetryPipeline(audio)}
@@ -1082,14 +1127,22 @@ export default function AdminDashboard() {
 
                   <div className="field">
                     <label className="label" htmlFor="f-parent">الموقع في المكتبة</label>
-                    <select id="f-parent" value={newFolderParentId} onChange={(e) => setNewFolderParentId(e.target.value)} className="select">
-                      <option value="">في الصفحة الرئيسية</option>
-                      {folderOptions.map(({ folder, depth }) => (
-                        <option key={folder.id} value={folder.id}>
-                          {' '.repeat(depth * 4)}{depth > 0 ? '↳ ' : ''}{folder.name}
-                        </option>
-                      ))}
-                    </select>
+                    <Select
+                      id="f-parent"
+                      label="الموقع في المكتبة"
+                      placeholder="في الصفحة الرئيسية"
+                      value={newFolderParentId}
+                      onChange={setNewFolderParentId}
+                      options={[
+                        { value: '', label: 'في الصفحة الرئيسية', hint: 'مجموعة رئيسية' },
+                        ...folderOptions.map(({ folder, depth }) => ({
+                          value: folder.id,
+                          label: folder.name,
+                          depth: depth + 1,
+                          hint: folder.type === 'year_month' ? 'أرشيف سنوي' : undefined,
+                        })),
+                      ]}
+                    />
                   </div>
 
                   <div className="field">
@@ -1231,8 +1284,42 @@ export default function AdminDashboard() {
               </section>
             </div>
           )}
+          {/* Phone layout: the sidebar (and its credits) is hidden, so credits live here */}
+          <footer className="mobile-credits">
+            <div className="mobile-credits-brand">
+              <BrandMark size={28} />
+              <span className="t-meta">تلاوات المسجد الكبير · لوحة التحكم</span>
+            </div>
+            <Credits variant="card" />
+          </footer>
         </main>
       </div>
+
+      {detailsId &&
+        (() => {
+          const audio = audioFiles.find((x) => x.id === detailsId);
+          if (!audio) return null;
+          const path: string[] = [];
+          let cur = folders.find((x) => x.id === audio.folder_id);
+          while (cur) {
+            path.unshift(cur.name);
+            const parentId: string | null = cur.parent_id;
+            cur = parentId ? folders.find((x) => x.id === parentId) : undefined;
+          }
+          return (
+            <RecordingDetails
+              audio={audio}
+              folderPath={path}
+              isRetrying={retryingPipelineId === audio.id}
+              onClose={() => setDetailsId(null)}
+              onRetry={() => handleManualRetryPipeline(audio)}
+              onDelete={async () => {
+                setDetailsId(null);
+                await handleDeleteAudio(audio);
+              }}
+            />
+          );
+        })()}
 
       {/* Bottom dock (mobile) */}
       <nav className="dock" aria-label="الأقسام">

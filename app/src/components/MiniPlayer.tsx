@@ -179,7 +179,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   textColumn: { flex: 1, minWidth: 0 },
-  title: { fontSize: 14, lineHeight: 22 },
+  title: { fontSize: 14, lineHeight: 24 },
   playButton: {
     width: sizes.iconButton,
     height: sizes.iconButton,

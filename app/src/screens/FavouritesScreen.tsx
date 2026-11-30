@@ -11,6 +11,7 @@ import { useAppTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { useAudioPlayer } from '../context/AudioPlayerContext';
 import { useLibraryActions } from '../context/LibraryActionsContext';
+import { SwipeDismissArea } from '../components/ui/SwipeableRow';
 import { AudioFile, supabase, isDemoMode } from '../lib/supabase';
 import { getLocalFavourites, MOCK_AUDIO_FILES } from '../lib/cache';
 import { textStyles } from '../theme/typography';
@@ -20,8 +21,8 @@ import { countLabel, RECORDING_FORMS } from '../lib/formatters';
 export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { colors } = useAppTheme();
   const { user, signInWithGoogle } = useAuth();
-  const { currentTrack, isPlaying, isFavourite, playTrack, toggleFavourite } = useAudioPlayer();
-  const { openRecordingActions, swipeActionFor, isDownloaded, selectedId } = useLibraryActions();
+  const { currentTrack, isPlaying, isFavourite, toggleFavourite } = useAudioPlayer();
+  const { openRecordingActions, swipeActionFor, isDownloaded, selectedId, playOrWarn, warnIfOffline } = useLibraryActions();
 
   const [favouriteFiles, setFavouriteFiles] = useState<AudioFile[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -68,6 +69,7 @@ export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) 
 
   return (
     <ScreenBackground>
+      <SwipeDismissArea style={styles.fill}>
       <FlatList
         data={favouriteFiles}
         keyExtractor={(item) => item.id}
@@ -102,7 +104,7 @@ export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) 
                     سجّل الدخول بحساب Google لمزامنة المفضلة.
                   </Text>
                 </View>
-                <Button label="دخول" compact onPress={signInWithGoogle} />
+                <Button label="دخول" compact onPress={() => !warnIfOffline() && signInWithGoogle()} />
               </View>
             )}
 
@@ -112,7 +114,7 @@ export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) 
                   label="تشغيل المفضلة"
                   icon="play"
                   variant="secondary"
-                  onPress={() => playTrack(favouriteFiles[0], favouriteFiles)}
+                  onPress={() => playOrWarn(favouriteFiles[0], favouriteFiles)}
                 />
               </View>
             )}
@@ -127,7 +129,7 @@ export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) 
                 isCurrent={current}
                 isPlaying={isPlaying}
                 isFavourite={current ? isFavourite : true}
-                onPress={() => playTrack(item, favouriteFiles)}
+                onPress={() => playOrWarn(item, favouriteFiles)}
                 onToggleFavourite={
                   current
                     ? async () => {
@@ -157,11 +159,13 @@ export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) 
         }
         contentContainerStyle={styles.listContent}
       />
+      </SwipeDismissArea>
     </ScreenBackground>
   );
 };
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
   listContent: { paddingBottom: spacing.xl, flexGrow: 1 },
   head: { gap: spacing.md, paddingBottom: spacing.sm },
   banner: {

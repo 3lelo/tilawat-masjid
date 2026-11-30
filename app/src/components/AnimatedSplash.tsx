@@ -121,6 +121,6 @@ const styles = StyleSheet.create({
   ring: { position: 'absolute' },
   // Sits below the centred mark so the mark itself never moves.
   nameBlock: { position: 'absolute', top: '50%', left: 0, right: 0, marginTop: 100, alignItems: 'center', gap: 6 },
-  name: { fontFamily: 'ReadexPro-Medium', fontSize: 28, lineHeight: 38 },
-  tagline: { fontFamily: 'ReadexPro-Light', fontSize: 15, lineHeight: 22 },
+  name: { fontFamily: 'ReadexPro-Medium', fontSize: 28, lineHeight: 48 },
+  tagline: { fontFamily: 'ReadexPro-Light', fontSize: 15, lineHeight: 26 },
 });

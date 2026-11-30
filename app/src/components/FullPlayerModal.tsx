@@ -61,7 +61,7 @@ export const FullPlayerModal: React.FC = () => {
   const reduced = useReducedMotion();
   const toast = useToast();
   const { sheetY, screenHeight, peeking, setPeeking } = usePlayerSheet();
-  const { isDownloaded, downloadingId, download, confirmRemove } = useLibraryActions();
+  const { isDownloaded, downloadingId, download, confirmRemove, warnIfOffline } = useLibraryActions();
   const {
     currentTrack,
     queue,
@@ -165,6 +165,8 @@ export const FullPlayerModal: React.FC = () => {
       setLoginPrompt(true);
       return;
     }
+    // Favourites sync to the server for signed-in users.
+    if (warnIfOffline()) return;
     haptics.light();
     const now = await toggleFavourite();
     toast.show({ kind: 'success', icon: now ? 'heart' : 'heart-outline', message: now ? 'أُضيف إلى المفضلة' : 'أُزيل من المفضلة' });

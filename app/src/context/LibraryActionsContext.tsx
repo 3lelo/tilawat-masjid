@@ -3,6 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AudioFile, Folder } from '../lib/supabase';
 import { useAudioPlayer } from './AudioPlayerContext';
 import { useAppTheme } from './ThemeContext';
+import { useNetwork, OFFLINE_COPY } from './NetworkContext';
 import { downloadAudioFile, deleteDownloadedFile, getDownloadedFiles } from '../lib/storage';
 import { BottomSheet, SheetOption } from '../components/ui/BottomSheet';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -33,6 +34,13 @@ interface LibraryActionsContextType {
   swipeActionFor: (audio: AudioFile) => SwipeAction | undefined;
   /** Id of the recording whose menu is open (to highlight its row). */
   selectedId: string | null;
+  /**
+   * Play a recording, unless the device is offline and the recording isn't
+   * saved on it — then explain instead of silently failing.
+   */
+  playOrWarn: (audio: AudioFile, queue?: AudioFile[], position?: number) => void;
+  /** Shows the "needs internet" toast and returns true when offline. */
+  warnIfOffline: () => boolean;
 }
 
 const LibraryActionsContext = createContext<LibraryActionsContextType | undefined>(undefined);
@@ -45,6 +53,7 @@ const LibraryActionsContext = createContext<LibraryActionsContextType | undefine
 export const LibraryActionsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { colors } = useAppTheme();
   const toast = useToast();
+  const { isOnline } = useNetwork();
   const { currentTrack, isPlaying, playTrack, togglePlayPause, openFullPlayer } = useAudioPlayer();
 
   const [downloadedIds, setDownloadedIds] = useState<Set<string>>(new Set());
@@ -73,6 +82,11 @@ export const LibraryActionsProvider: React.FC<{ children: React.ReactNode }> = (
   const download = useCallback(
     async (audio: AudioFile) => {
       if (downloadingId || downloadedIds.has(audio.id)) return;
+      if (!isOnline) {
+        haptics.warning();
+        toast.show({ kind: 'error', icon: 'cloud-offline-outline', message: OFFLINE_COPY.toast });
+        return;
+      }
       setDownloadingId(audio.id);
       lastProgress.current = 0;
       toast.show({ kind: 'progress', message: 'جارٍ التنزيل…', progress: 0 });
@@ -94,7 +108,7 @@ export const LibraryActionsProvider: React.FC<{ children: React.ReactNode }> = (
         setDownloadingId(null);
       }
     },
-    [downloadingId, downloadedIds, refreshDownloads, toast]
+    [downloadingId, downloadedIds, refreshDownloads, toast, isOnline]
   );
 
   const confirmRemove = useCallback((audio: AudioFile) => setRemoveTarget(audio), []);
@@ -122,6 +136,25 @@ export const LibraryActionsProvider: React.FC<{ children: React.ReactNode }> = (
     [downloadedIds, confirmRemove, download]
   );
 
+  const warnIfOffline = useCallback(() => {
+    if (isOnline) return false;
+    haptics.warning();
+    toast.show({ kind: 'error', icon: 'cloud-offline-outline', message: OFFLINE_COPY.toast });
+    return true;
+  }, [isOnline, toast]);
+
+  const playOrWarn = useCallback(
+    (audio: AudioFile, queue: AudioFile[] = [], position?: number) => {
+      if (!isOnline && !downloadedIds.has(audio.id)) {
+        haptics.warning();
+        toast.show({ kind: 'error', icon: 'cloud-offline-outline', message: OFFLINE_COPY.play });
+        return;
+      }
+      playTrack(audio, queue, position);
+    },
+    [isOnline, downloadedIds, playTrack, toast]
+  );
+
   const value = useMemo<LibraryActionsContextType>(
     () => ({
       downloadedIds,
@@ -134,8 +167,10 @@ export const LibraryActionsProvider: React.FC<{ children: React.ReactNode }> = (
       openFolderActions: (target) => setFolderTarget(target),
       swipeActionFor,
       selectedId: recordingTarget?.audio.id ?? null,
+      playOrWarn,
+      warnIfOffline,
     }),
-    [downloadedIds, downloadingId, isDownloaded, download, confirmRemove, refreshDownloads, swipeActionFor, recordingTarget]
+    [downloadedIds, downloadingId, isDownloaded, download, confirmRemove, refreshDownloads, swipeActionFor, recordingTarget, playOrWarn, warnIfOffline]
   );
 
   const rec = recordingTarget?.audio;
@@ -174,7 +209,7 @@ export const LibraryActionsProvider: React.FC<{ children: React.ReactNode }> = (
                 icon={icon('play', colors.primary)}
                 onPress={() => {
                   closeRec();
-                  playTrack(rec, recordingTarget?.queue ?? []);
+                  playOrWarn(rec, recordingTarget?.queue ?? []);
                 }}
               />
             )}

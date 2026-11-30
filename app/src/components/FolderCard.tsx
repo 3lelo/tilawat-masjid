@@ -159,7 +159,7 @@ const styles = StyleSheet.create({
   yearText: {
     fontFamily: textStyles.pageTitle.fontFamily,
     fontSize: 28,
-    lineHeight: 36,
+    lineHeight: 48,
     fontVariant: ['tabular-nums'],
   },
   tile: { gap: spacing.sm },

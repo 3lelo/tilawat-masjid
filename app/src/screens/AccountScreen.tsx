@@ -18,7 +18,6 @@ import { useLibraryActions } from '../context/LibraryActionsContext';
 import { spacing, radius } from '../theme/tokens';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
-import { useAudioPlayer } from '../context/AudioPlayerContext';
 import {
   getDownloadedFiles,
   clearAllDownloads,
@@ -31,9 +30,8 @@ import { typography } from '../theme/typography';
 export const AccountScreen: React.FC = () => {
   const { colors, isDark, toggleTheme } = useAppTheme();
   const { user, profile, isAdmin, signInWithGoogle, signOut } = useAuth();
-  const { playTrack } = useAudioPlayer();
 
-  const { downloadedIds, confirmRemove, refreshDownloads } = useLibraryActions();
+  const { downloadedIds, confirmRemove, refreshDownloads, warnIfOffline, playOrWarn } = useLibraryActions();
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [downloadedItems, setDownloadedItems] = useState<DownloadedAudioItem[]>([]);
   const [totalDownloadsSize, setTotalDownloadsSize] = useState<number>(0);
@@ -140,7 +138,7 @@ export const AccountScreen: React.FC = () => {
               </Text>
               <TouchableOpacity
                 style={[styles.googleSignInBtn, { backgroundColor: colors.primary }]}
-                onPress={signInWithGoogle}
+                onPress={() => !warnIfOffline() && signInWithGoogle()}
                 activeOpacity={0.8}
               >
                 <Ionicons name="logo-google" size={18} color="#FFFFFF" />
@@ -281,7 +279,7 @@ export const AccountScreen: React.FC = () => {
               >
                 <TouchableOpacity
                   style={styles.downloadedInfo}
-                  onPress={() => playTrack(item.audio)}
+                  onPress={() => playOrWarn(item.audio)}
                 >
                   <Text
                     style={[

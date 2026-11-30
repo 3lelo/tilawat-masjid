@@ -16,6 +16,7 @@ import { FullPlayerModal } from '../components/FullPlayerModal';
 import { ToastProvider } from '../components/ui/Toast';
 import { LibraryActionsProvider } from '../context/LibraryActionsContext';
 import { PlayerSheetProvider } from '../context/PlayerSheetContext';
+import { NetworkProvider } from '../context/NetworkContext';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 
 const Tab = createBottomTabNavigator();
@@ -60,6 +61,7 @@ export const RootNavigator: React.FC = () => {
   };
 
   return (
+    <NetworkProvider>
     <PlayerSheetProvider>
     <ToastProvider>
     <LibraryActionsProvider>
@@ -100,6 +102,7 @@ export const RootNavigator: React.FC = () => {
     </LibraryActionsProvider>
     </ToastProvider>
     </PlayerSheetProvider>
+    </NetworkProvider>
   );
 };
 

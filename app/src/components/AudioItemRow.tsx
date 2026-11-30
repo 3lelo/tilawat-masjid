@@ -8,10 +8,8 @@ import { radius, sizes, spacing } from '../theme/tokens';
 import { formatDuration, formatArabicDate, getDayParts } from '../lib/formatters';
 import { CoverArt } from './CoverArt';
 import { Equalizer } from './ui/Equalizer';
-import { PressableScale } from './ui/PressableScale';
 import { IconButton } from './ui/IconButton';
 import { SwipeableRow, SwipeAction } from './ui/SwipeableRow';
-import { haptics } from '../lib/haptics';
 
 export type RowLeading = 'art' | 'number' | 'date';
 
@@ -98,7 +96,7 @@ export const AudioItemRow: React.FC<AudioItemRowProps> = React.memo(
             ) : (
               <>
                 <Text style={[textStyles.itemStrong, styles.dayNum, { color: colors.text }]}>{d.day}</Text>
-                <Text style={[textStyles.label, { color: colors.textMuted, fontSize: 10, lineHeight: 13 }]} numberOfLines={1}>
+                <Text style={[textStyles.label, { color: colors.textMuted, fontSize: 10, lineHeight: 17 }]} numberOfLines={1}>
                   {d.weekday}
                 </Text>
               </>
@@ -116,28 +114,15 @@ export const AudioItemRow: React.FC<AudioItemRowProps> = React.memo(
     };
 
     return (
-      <SwipeableRow action={swipeAction}>
-        <PressableScale
-          onPress={onPress}
-          onLongPress={
-            onMore
-              ? () => {
-                  haptics.medium();
-                  onMore();
-                }
-              : undefined
-          }
-          delayLongPress={350}
-          scaleTo={0.99}
-          accessibilityRole="button"
-          accessibilityLabel={`${audio.title}، ${metaParts.join('، ')}، المدة ${formatDuration(audio.duration_seconds)}`}
-          accessibilityHint={onMore ? 'اضغط مطولاً لعرض الخيارات' : undefined}
-          accessibilityState={{ selected: active }}
-          style={[
-            styles.row,
-            { backgroundColor: active || selected ? colors.sageWash : colors.background },
-          ]}
-        >
+      <SwipeableRow
+        action={swipeAction}
+        onPress={onPress}
+        onLongPress={onMore}
+        selected={active}
+        accessibilityLabel={`${audio.title}، ${metaParts.join('، ')}، المدة ${formatDuration(audio.duration_seconds)}`}
+        accessibilityHint={onMore ? 'اضغط مطولاً لعرض الخيارات' : undefined}
+        style={[styles.row, { backgroundColor: active || selected ? colors.sageWash : colors.background }]}
+      >
           {renderLeading()}
 
           <View style={styles.textCol}>
@@ -186,7 +171,6 @@ export const AudioItemRow: React.FC<AudioItemRowProps> = React.memo(
           ) : (
             <View style={styles.trailingSpacer} />
           )}
-        </PressableScale>
       </SwipeableRow>
     );
   }
@@ -219,7 +203,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  dayNum: { fontSize: 17, lineHeight: 20 },
+  dayNum: { fontSize: 17, lineHeight: 26 },
   textCol: { flex: 1, minWidth: 0, gap: 2 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   flexShrink: { flexShrink: 1 },

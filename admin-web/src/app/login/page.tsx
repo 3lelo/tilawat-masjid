@@ -3,24 +3,43 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase, isDemoMode } from '@/lib/supabaseClient';
-import { LogIn, ShieldAlert, Phone, Facebook, Loader2 } from 'lucide-react';
+import { LogIn, ShieldAlert, Loader2 } from 'lucide-react';
 import { BrandMark, Lattice, Rosette } from '@/components/Brand';
+import { Credits } from '@/components/Credits';
+import { AccessDenied } from '@/components/AccessDenied';
+
+const DENIED_KEY = 'tilawat-admin-denied-email';
 
 export default function LoginPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [denied, setDenied] = useState<{ email: string | null } | null>(null);
 
   useEffect(() => {
+    // Redirected here by the dashboard after an insufficient-permission check.
+    if (new URLSearchParams(window.location.search).get('denied') === '1') {
+      setDenied({ email: sessionStorage.getItem(DENIED_KEY) });
+    }
     // Check if already signed in
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
-        checkAdminRole(session.user.id);
+        checkAdminRole(session.user.id, session.user.email ?? null);
       }
     });
   }, []);
 
-  const checkAdminRole = async (userId: string) => {
+  /** Signed in but not an admin: sign out right away, then explain (no technical details). */
+  const denyAccess = async (email: string | null) => {
+    await supabase.auth.signOut();
+    try {
+      if (email) sessionStorage.setItem(DENIED_KEY, email);
+    } catch {}
+    setLoading(false);
+    setDenied({ email });
+  };
+
+  const checkAdminRole = async (userId: string, email: string | null = null) => {
     if (isDemoMode) {
       router.push('/');
       return;
@@ -33,23 +52,28 @@ export default function LoginPage() {
       .maybeSingle();
 
     if (error) {
-      setErrorMsg(`DB Error: ${error.message} (${error.code})`);
+      console.error('Admin role check failed:', error);
+      await supabase.auth.signOut();
+      setLoading(false);
+      setErrorMsg('تعذّر التحقق من صلاحيات حسابك الآن. حاول مرة أخرى بعد قليل.');
       return;
     }
 
-    if (!profile) {
-      setErrorMsg(`No profile row found in public.profiles for user ID: ${userId}`);
-      await supabase.auth.signOut();
-      return;
-    }
-
-    if (profile.role !== 'admin') {
-      setErrorMsg(`Role is "${profile.role}", expected "admin".`);
-      await supabase.auth.signOut();
+    if (!profile || profile.role !== 'admin') {
+      await denyAccess(email);
       return;
     }
 
     router.push('/');
+  };
+
+  const backToLogin = () => {
+    try {
+      sessionStorage.removeItem(DENIED_KEY);
+    } catch {}
+    setDenied(null);
+    setErrorMsg(null);
+    router.replace('/login');
   };
 
   const handleGoogleLogin = async () => {
@@ -78,6 +102,8 @@ export default function LoginPage() {
       setLoading(false);
     }
   };
+
+  if (denied) return <AccessDenied email={denied.email} onBack={backToLogin} />;
 
   return (
     <main className="center-screen">
@@ -111,18 +137,8 @@ export default function LoginPage() {
           <span>{loading ? 'جارٍ التحقق…' : 'الدخول بحساب Google'}</span>
         </button>
 
-        <div className="credits" style={{ alignItems: 'center', borderTop: '1px solid var(--border-soft)', paddingTop: 16, width: '100%' }}>
-          <span className="t-strong" style={{ color: 'var(--text)' }}>تطوير وبرمجة: علي عدنان (Ali Adnan)</span>
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <a href="tel:+972595547471" className="t-num">
-              <Phone size={14} />
-              <span>+972 595547471</span>
-            </a>
-            <a href="https://www.facebook.com/ali08adnan" target="_blank" rel="noreferrer">
-              <Facebook size={14} />
-              <span>Facebook</span>
-            </a>
-          </div>
+        <div style={{ width: '100%', borderTop: '1px solid var(--border-soft)', paddingTop: 16 }}>
+          <Credits variant="inline" />
         </div>
       </div>
     </main>

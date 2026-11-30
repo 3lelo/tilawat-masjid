@@ -12,6 +12,8 @@ import { PressableScale } from '../components/ui/PressableScale';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAudioPlayer } from '../context/AudioPlayerContext';
 import { useLibraryActions } from '../context/LibraryActionsContext';
+import { useNetwork, OFFLINE_COPY } from '../context/NetworkContext';
+import { useToast } from '../components/ui/Toast';
 import { Folder, supabase, isDemoMode } from '../lib/supabase';
 import {
   getCachedFolders,
@@ -25,6 +27,22 @@ import { radius, spacing } from '../theme/tokens';
 import { formatRemaining } from '../lib/formatters';
 import { Equalizer } from '../components/ui/Equalizer';
 
+/**
+ * The 3 most recently listened recordings (by last-progress time), newest
+ * first. Storage keeps up to 10; Home shows only three.
+ */
+function latestThree(list: ContinueListeningItem[]): ContinueListeningItem[] {
+  const ts = (i: ContinueListeningItem) => {
+    const t = Date.parse(i.updatedAt);
+    return Number.isFinite(t) ? t : 0;
+  };
+  const seen = new Set<string>();
+  return [...list]
+    .sort((a, b) => ts(b) - ts(a))
+    .filter((i) => i?.audio?.id && !seen.has(i.audio.id) && (seen.add(i.audio.id), true))
+    .slice(0, 3);
+}
+
 interface HomeScreenProps {
   navigation: any;
 }
@@ -33,8 +51,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { playTrack, currentTrack, isPlaying } = useAudioPlayer();
-  const { openRecordingActions, openFolderActions } = useLibraryActions();
+  const { currentTrack, isPlaying } = useAudioPlayer();
+  const { openRecordingActions, openFolderActions, playOrWarn } = useLibraryActions();
+  const { isOnline, reconnectCount } = useNetwork();
+  const toast = useToast();
+  const [loadFailed, setLoadFailed] = useState<boolean>(false);
 
   const [folders, setFolders] = useState<Folder[]>([]);
   const [continueListening, setContinueListening] = useState<ContinueListeningItem[]>([]);
@@ -42,12 +63,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
   const loadData = useCallback(async () => {
+    let hasCache = false;
     try {
-      const recent = await getLocalContinueListening();
-      setContinueListening(recent);
+      setContinueListening(latestThree(await getLocalContinueListening()));
 
       const cached = await getCachedFolders(null);
       if (cached && cached.length > 0) {
+        hasCache = true;
         setFolders(cached);
         setIsLoading(false);
       }
@@ -64,13 +86,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           setFolders(data as Folder[]);
           await setCachedFolders(null, data as Folder[]);
         }
+        setLoadFailed(!!error && !hasCache);
       } else {
         setFolders(MOCK_ROOT_FOLDERS);
         await setCachedFolders(null, MOCK_ROOT_FOLDERS);
       }
     } catch (err) {
       console.warn('Error loading home data:', err);
-      setFolders((prev) => (prev.length === 0 ? MOCK_ROOT_FOLDERS : prev));
+      // Never show demo folders to real users; show the offline/error state instead.
+      if (isDemoMode) setFolders((prev) => (prev.length === 0 ? MOCK_ROOT_FOLDERS : prev));
+      else setLoadFailed(!hasCache);
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -81,12 +106,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loads external data (cache / network)
     loadData();
     const unsubscribe = navigation.addListener('focus', () => {
-      getLocalContinueListening().then(setContinueListening);
+      getLocalContinueListening().then((list) => setContinueListening(latestThree(list)));
     });
     return unsubscribe;
   }, [loadData, navigation]);
 
+  // Coming back online: refresh quietly.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- refetch from network on reconnect
+    if (reconnectCount > 0) loadData();
+  }, [reconnectCount, loadData]);
+
   const onRefresh = () => {
+    if (!isDemoMode && !isOnline) {
+      toast.show({ kind: 'error', icon: 'cloud-offline-outline', message: OFFLINE_COPY.cached });
+      return;
+    }
     setIsRefreshing(true);
     loadData();
   };
@@ -102,7 +137,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
       folder,
       onOpen: () => openFolder(folder),
       onSearch: () =>
-        navigation.navigate('SearchScreen', { initialQuery: '', scopePath: folder.path, folderName: folder.name }),
+        navigation.push('SearchScreen', { initialQuery: '', scopePath: folder.path, folderName: folder.name }),
     });
 
   return (
@@ -132,16 +167,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
               tone="surface"
               size={48}
               accessibilityLabel="البحث في المكتبة"
-              onPress={() => navigation.navigate('SearchScreen', { initialQuery: '', scopePath: null })}
+              onPress={() => navigation.push('SearchScreen', { initialQuery: '', scopePath: null })}
             />
           }
         />
 
         {continueListening.length > 0 && (
           <View style={styles.section}>
-            <Text style={[textStyles.section, styles.sectionTitle, { color: colors.text }]} accessibilityRole="header">
-              متابعة الاستماع
-            </Text>
+            <View style={styles.sectionHead}>
+              <Text style={[textStyles.section, { color: colors.text }]} accessibilityRole="header">
+                متابعة الاستماع
+              </Text>
+              <Text style={[textStyles.meta, { color: colors.textMuted }]}>آخر ما استمعت إليه</Text>
+            </View>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -157,7 +195,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                 return (
                   <PressableScale
                     key={item.audio.id}
-                    onPress={() => playTrack(item.audio, [], item.positionSeconds)}
+                    onPress={() => playOrWarn(item.audio, [], item.positionSeconds)}
                     onLongPress={() => openRecordingActions(item.audio)}
                     accessibilityRole="button"
                     accessibilityLabel={`متابعة ${item.audio.title}`}
@@ -242,6 +280,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
                 />
               ))}
             </View>
+          ) : folders.length === 0 && loadFailed ? (
+            <EmptyState
+              kind="offline"
+              title={isOnline ? 'تعذّر تحميل المكتبة' : OFFLINE_COPY.title}
+              description={
+                isOnline
+                  ? 'حدث خطأ أثناء التحميل. حاول مرة أخرى.'
+                  : 'اتصل بالإنترنت لتصفّح المكتبة. تسجيلاتك المحفوظة متاحة من «حسابي».'
+              }
+              actionLabel="إعادة المحاولة"
+              onAction={() => {
+                setIsLoading(true);
+                loadData();
+              }}
+            />
           ) : folders.length === 0 ? (
             <EmptyState
               kind="empty"

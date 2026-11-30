@@ -21,7 +21,8 @@
         "WAKE_LOCK",
         "INTERNET"
       ],
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "softwareKeyboardLayoutMode": "pan"
     },
     "plugins": [
       "expo-font",
