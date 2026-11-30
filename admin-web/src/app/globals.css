@@ -287,7 +287,7 @@ a { color: var(--primary); }
 .btn-tertiary { background: transparent; color: var(--primary); padding: 0 12px; }
 .btn-tertiary:hover:not(:disabled) { background: var(--surface-2); }
 .btn-danger { background: var(--danger); color: #fff; }
-.btn-danger:hover:not(:disabled) { filter: brightness(0.95); }
+.btn-danger:hover:not(:disabled) { filter: brightness(0.8); }
 .btn-sm { min-height: 40px; padding: 0 14px; font-size: 14px; }
 .btn-block { width: 100%; }
 
