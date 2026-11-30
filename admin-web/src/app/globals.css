@@ -31,7 +31,7 @@
   --text-inverse: #FFFFFF;
 
   /* Semantic */
-  --danger: #B5655E;
+  --danger: #8A1C1C;
   --danger-text: #9A4B44;
   --danger-soft: #F7ECEA;
   --warning-text: #8A6A2F;
@@ -77,7 +77,7 @@
     --text-muted: #A3B2A8;
     --text-faint: #76857B;
     --text-inverse: #121A16;
-    --danger: #D99088;
+    --danger: #8A1C1C;
     --danger-text: #E8ADA6;
     --danger-soft: #3A2522;
     --warning-text: #E2C48E;
