@@ -13,24 +13,28 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenBackground } from '../components/ScreenBackground';
 import { Header } from '../components/Header';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { useLibraryActions } from '../context/LibraryActionsContext';
+import { spacing, radius } from '../theme/tokens';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { useAudioPlayer } from '../context/AudioPlayerContext';
 import {
   getDownloadedFiles,
-  deleteDownloadedFile,
   clearAllDownloads,
   getTotalDownloadsSize,
   DownloadedAudioItem,
 } from '../lib/storage';
-import { formatFileSize, formatDuration } from '../lib/formatters';
+import { formatFileSize } from '../lib/formatters';
 import { typography } from '../theme/typography';
 
 export const AccountScreen: React.FC = () => {
-  const { colors, mode, isDark, toggleTheme } = useAppTheme();
+  const { colors, isDark, toggleTheme } = useAppTheme();
   const { user, profile, isAdmin, signInWithGoogle, signOut } = useAuth();
   const { playTrack } = useAudioPlayer();
 
+  const { downloadedIds, confirmRemove, refreshDownloads } = useLibraryActions();
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [downloadedItems, setDownloadedItems] = useState<DownloadedAudioItem[]>([]);
   const [totalDownloadsSize, setTotalDownloadsSize] = useState<number>(0);
 
@@ -41,49 +45,26 @@ export const AccountScreen: React.FC = () => {
     setTotalDownloadsSize(size);
   };
 
+  // Reload whenever the shared download set changes (download/remove anywhere).
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads external data (cache / network)
     loadDownloads();
-  }, []);
+  }, [downloadedIds]);
 
-  const handleDeleteDownload = (item: DownloadedAudioItem) => {
-    Alert.alert(
-      'حذف الملف الصوتي',
-      `هل تريد حذف "${item.audio.title}" من التخزين المحلي؟`,
-      [
-        { text: 'إلغاء', style: 'cancel' },
-        {
-          text: 'حذف',
-          style: 'destructive',
-          onPress: async () => {
-            await deleteDownloadedFile(item.audio.id);
-            loadDownloads();
-          },
-        },
-      ]
-    );
-  };
+  const handleDeleteDownload = (item: DownloadedAudioItem) => confirmRemove(item.audio);
 
-  const handleClearAll = () => {
-    Alert.alert(
-      'حذف جميع التنزيلات',
-      'هل تريد مسح جميع الملفات الصوتية المخزنة على جهازك؟',
-      [
-        { text: 'إلغاء', style: 'cancel' },
-        {
-          text: 'مسح الكل',
-          style: 'destructive',
-          onPress: async () => {
-            await clearAllDownloads();
-            loadDownloads();
-          },
-        },
-      ]
-    );
+  const handleClearAll = () => setConfirmClearAll(true);
+
+  const doClearAll = async () => {
+    setConfirmClearAll(false);
+    await clearAllDownloads();
+    await refreshDownloads();
+    loadDownloads();
   };
 
   return (
     <ScreenBackground>
-      <Header title="حسابي والإعدادات" subtitle="الملف الشخصي والتحكم بالتنزيلات" />
+      <Header large title="حسابي" subtitle="الملف الشخصي والإعدادات والتنزيلات" />
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
         {/* Profile Card */}
@@ -138,7 +119,7 @@ export const AccountScreen: React.FC = () => {
             </View>
           ) : (
             <View style={styles.guestLoginBox}>
-              <View style={[styles.guestIcon, { backgroundColor: `${colors.primary}15` }]}>
+              <View style={[styles.guestIcon, { backgroundColor: colors.sageSoft }]}>
                 <Ionicons name="person-outline" size={32} color={colors.primary} />
               </View>
               <Text
@@ -181,7 +162,7 @@ export const AccountScreen: React.FC = () => {
           <TouchableOpacity
             style={[
               styles.adminLinkCard,
-              { backgroundColor: `${colors.accent}15`, borderColor: colors.accent },
+              { backgroundColor: colors.blueSoft, borderColor: colors.blueSoft },
             ]}
             onPress={() => {
               Linking.openURL('https://tilawat-admin.vercel.app').catch(() => {
@@ -251,8 +232,8 @@ export const AccountScreen: React.FC = () => {
             <Switch
               value={isDark}
               onValueChange={toggleTheme}
-              thumbColor={isDark ? colors.primary : '#FFFFFF'}
-              trackColor={{ false: colors.border, true: `${colors.primary}60` }}
+              thumbColor={isDark ? colors.primaryDark : '#FFFFFF'}
+              trackColor={{ false: colors.border, true: colors.primaryLight }}
             />
           </View>
         </View>
@@ -420,26 +401,32 @@ export const AccountScreen: React.FC = () => {
           </View>
         </View>
       </ScrollView>
+
+      <ConfirmDialog
+        visible={confirmClearAll}
+        icon="trash-outline"
+        destructive
+        title="حذف جميع التنزيلات؟"
+        message="ستُحذف كل التسجيلات المحفوظة على جهازك، وتبقى متاحة للاستماع عبر الإنترنت."
+        confirmLabel="حذف الكل"
+        onConfirm={doClearAll}
+        onCancel={() => setConfirmClearAll(false)}
+      />
     </ScreenBackground>
   );
 };
 
 const styles = StyleSheet.create({
   scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 90,
+    paddingHorizontal: spacing.gutter,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xl,
   },
   card: {
-    borderRadius: 18,
-    borderWidth: 1,
-    padding: 16,
-    marginBottom: 16,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: spacing.md,
+    marginBottom: spacing.lg,
   },
   profileRow: {
     flexDirection: 'row',
@@ -480,7 +467,7 @@ const styles = StyleSheet.create({
   adminBadgeText: {
     color: '#FFFFFF',
     fontSize: 10,
-    fontWeight: 'bold',
+    fontFamily: typography.fontFamilyMedium,
   },
   profileEmail: {
     fontSize: typography.sizes.xs,
@@ -490,7 +477,7 @@ const styles = StyleSheet.create({
   signOutBtn: {
     padding: 8,
     borderRadius: 10,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   guestLoginBox: {
     alignItems: 'center',
@@ -529,7 +516,7 @@ const styles = StyleSheet.create({
   },
   adminLinkCard: {
     borderRadius: 16,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     padding: 14,
     marginBottom: 16,
   },
@@ -647,7 +634,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 16,
     borderRadius: 14,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     width: '100%',
   },

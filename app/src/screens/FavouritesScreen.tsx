@@ -1,39 +1,35 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  RefreshControl,
-  TouchableOpacity,
-} from 'react-native';
+import { View, Text, StyleSheet, FlatList, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ScreenBackground } from '../components/ScreenBackground';
 import { Header } from '../components/Header';
 import { AudioItemRow } from '../components/AudioItemRow';
 import { SkeletonList } from '../components/SkeletonLoader';
 import { EmptyState } from '../components/EmptyState';
+import { Button } from '../components/ui/Button';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { useAudioPlayer } from '../context/AudioPlayerContext';
+import { useLibraryActions } from '../context/LibraryActionsContext';
 import { AudioFile, supabase, isDemoMode } from '../lib/supabase';
 import { getLocalFavourites, MOCK_AUDIO_FILES } from '../lib/cache';
-import { typography } from '../theme/typography';
+import { textStyles } from '../theme/typography';
+import { radius, spacing } from '../theme/tokens';
+import { countLabel, RECORDING_FORMS } from '../lib/formatters';
 
 export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) => {
   const { colors } = useAppTheme();
   const { user, signInWithGoogle } = useAuth();
-  const { currentTrack, isPlaying, playTrack, toggleFavourite } = useAudioPlayer();
+  const { currentTrack, isPlaying, isFavourite, playTrack, toggleFavourite } = useAudioPlayer();
+  const { openRecordingActions, swipeActionFor, isDownloaded, selectedId } = useLibraryActions();
 
   const [favouriteFiles, setFavouriteFiles] = useState<AudioFile[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
   const loadFavourites = useCallback(async () => {
-    setIsLoading(true);
     try {
       if (user && !isDemoMode) {
-        // Fetch from Supabase for logged-in user
         const { data, error } = await supabase
           .from('favourites')
           .select('audio_id, audio_files(*)')
@@ -41,17 +37,13 @@ export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) 
           .order('created_at', { ascending: false });
 
         if (!error && data) {
-          const files = data
-            .map((item: any) => item.audio_files)
-            .filter((f: any) => f !== null) as AudioFile[];
+          const files = data.map((item: any) => item.audio_files).filter((f: any) => f !== null) as AudioFile[];
           setFavouriteFiles(files);
         }
       } else {
-        // Guest or demo mode: load from local favourites
         const localFavIds = await getLocalFavourites();
         const allAudio = Object.values(MOCK_AUDIO_FILES).flat();
-        const matched = allAudio.filter((a) => localFavIds.includes(a.id));
-        setFavouriteFiles(matched);
+        setFavouriteFiles(allAudio.filter((a) => localFavIds.includes(a.id)));
       }
     } catch (err) {
       console.warn('Error loading favourites:', err);
@@ -62,8 +54,12 @@ export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) 
   }, [user]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads external data (cache / network)
     loadFavourites();
-  }, [loadFavourites]);
+    // Re-sync when returning to the tab (favourites change from the player).
+    const unsubscribe = navigation.addListener('focus', loadFavourites);
+    return unsubscribe;
+  }, [loadFavourites, navigation]);
 
   const onRefresh = () => {
     setIsRefreshing(true);
@@ -72,31 +68,6 @@ export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) 
 
   return (
     <ScreenBackground>
-      <Header title="التلاوات المفضلة" subtitle="تسجيلاتك المحفوظة للاستماع السريع" />
-
-      {/* Guest Banner if not logged in */}
-      {!user && (
-        <View style={[styles.guestBanner, { backgroundColor: colors.surfaceElevated, borderColor: colors.borderLight }]}>
-          <Ionicons name="information-circle-outline" size={24} color={colors.accent} />
-          <View style={styles.bannerTextCol}>
-            <Text style={[styles.bannerTitle, { color: colors.text, fontFamily: typography.fontFamilyBold }]}>
-              سجّل دخولك لحفظ مفضلتك عبر الأجهزة
-            </Text>
-            <Text style={[styles.bannerSub, { color: colors.textMuted, fontFamily: typography.fontFamily }]}>
-              يمكنك الاستماع وحفظ المفضلة على هذا الجهاز، أو تسجيل الدخول بحساب Google للمزامنة.
-            </Text>
-          </View>
-          <TouchableOpacity
-            style={[styles.signInBtn, { backgroundColor: colors.primary }]}
-            onPress={signInWithGoogle}
-          >
-            <Text style={[styles.signInBtnText, { fontFamily: typography.fontFamilyBold }]}>
-              دخول
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
       <FlatList
         data={favouriteFiles}
         keyExtractor={(item) => item.id}
@@ -106,29 +77,81 @@ export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) 
             onRefresh={onRefresh}
             tintColor={colors.primary}
             colors={[colors.primary]}
+            progressBackgroundColor={colors.surface}
           />
         }
-        renderItem={({ item }) => (
-          <AudioItemRow
-            audio={item}
-            isCurrent={currentTrack?.id === item.id}
-            isPlaying={isPlaying}
-            isFavourite={true}
-            onPress={() => playTrack(item, favouriteFiles)}
-            onToggleFavourite={async () => {
-              await toggleFavourite();
-              loadFavourites();
-            }}
-          />
-        )}
+        ListHeaderComponent={
+          <View style={styles.head}>
+            <Header
+              large
+              transparent
+              title="المفضلة"
+              subtitle={favouriteFiles.length > 0 ? countLabel(favouriteFiles.length, RECORDING_FORMS) : undefined}
+            />
+
+            {!user && (
+              <View style={[styles.banner, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <View style={[styles.bannerIcon, { backgroundColor: colors.blueSoft }]}>
+                  <Ionicons name="sync-outline" size={20} color={colors.blueText} />
+                </View>
+                <View style={styles.bannerText}>
+                  <Text style={[textStyles.itemStrong, { color: colors.text, fontSize: 14 }]}>
+                    احفظ مفضلتك عبر أجهزتك
+                  </Text>
+                  <Text style={[textStyles.meta, { color: colors.textMuted }]}>
+                    سجّل الدخول بحساب Google لمزامنة المفضلة.
+                  </Text>
+                </View>
+                <Button label="دخول" compact onPress={signInWithGoogle} />
+              </View>
+            )}
+
+            {favouriteFiles.length > 0 && (
+              <View style={styles.playAll}>
+                <Button
+                  label="تشغيل المفضلة"
+                  icon="play"
+                  variant="secondary"
+                  onPress={() => playTrack(favouriteFiles[0], favouriteFiles)}
+                />
+              </View>
+            )}
+          </View>
+        }
+        renderItem={({ item }) => {
+          const current = currentTrack?.id === item.id;
+          return (
+            <View style={styles.rowWrap}>
+              <AudioItemRow
+                audio={item}
+                isCurrent={current}
+                isPlaying={isPlaying}
+                isFavourite={current ? isFavourite : true}
+                onPress={() => playTrack(item, favouriteFiles)}
+                onToggleFavourite={
+                  current
+                    ? async () => {
+                        await toggleFavourite();
+                        loadFavourites();
+                      }
+                    : undefined
+                }
+                onMore={() => openRecordingActions(item, favouriteFiles)}
+                swipeAction={swipeActionFor(item)}
+                downloaded={isDownloaded(item.id)}
+                selected={selectedId === item.id}
+              />
+            </View>
+          );
+        }}
         ListEmptyComponent={
           isLoading ? (
-            <SkeletonList count={3} />
+            <SkeletonList count={4} />
           ) : (
             <EmptyState
-              icon="heart-outline"
-              title="قائمة المفضلة فارغة"
-              description="اضغط على أيقونة القلب في أي تلاوة لحفظها هنا والرجوع إليها بسهولة."
+              kind="favourites"
+              title="لا شيء في المفضلة بعد"
+              description="اضغط على القلب في المشغّل لحفظ أي تسجيل هنا والرجوع إليه بسهولة."
             />
           )
         }
@@ -139,40 +162,19 @@ export const FavouritesScreen: React.FC<{ navigation: any }> = ({ navigation }) 
 };
 
 const styles = StyleSheet.create({
-  listContent: {
-    paddingBottom: 90,
-    paddingTop: 8,
-  },
-  guestBanner: {
+  listContent: { paddingBottom: spacing.xl, flexGrow: 1 },
+  head: { gap: spacing.md, paddingBottom: spacing.sm },
+  banner: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: 16,
-    marginVertical: 10,
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 12,
+    gap: spacing.sm,
+    marginHorizontal: spacing.gutter,
+    padding: spacing.sm,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  bannerTextCol: {
-    flex: 1,
-  },
-  bannerTitle: {
-    fontSize: typography.sizes.xs,
-    writingDirection: 'rtl',
-  },
-  bannerSub: {
-    fontSize: 11,
-    marginTop: 2,
-    writingDirection: 'rtl',
-    lineHeight: 16,
-  },
-  signInBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
-  },
-  signInBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-  },
+  bannerIcon: { width: 40, height: 40, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  bannerText: { flex: 1, gap: 2 },
+  playAll: { flexDirection: 'row', paddingHorizontal: spacing.gutter },
+  rowWrap: { paddingHorizontal: spacing.sm },
 });

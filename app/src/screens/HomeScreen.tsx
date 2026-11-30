@@ -1,22 +1,18 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  RefreshControl,
-  ScrollView,
-  TouchableOpacity,
-} from 'react-native';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenBackground } from '../components/ScreenBackground';
 import { Header } from '../components/Header';
-import { SearchBar } from '../components/SearchBar';
 import { FolderCard } from '../components/FolderCard';
-import { SkeletonList } from '../components/SkeletonLoader';
+import { SkeletonTiles } from '../components/SkeletonLoader';
 import { EmptyState } from '../components/EmptyState';
+import { CoverArt } from '../components/CoverArt';
+import { IconButton } from '../components/ui/IconButton';
+import { PressableScale } from '../components/ui/PressableScale';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAudioPlayer } from '../context/AudioPlayerContext';
-import { Folder, AudioFile, supabase, isDemoMode } from '../lib/supabase';
+import { useLibraryActions } from '../context/LibraryActionsContext';
+import { Folder, supabase, isDemoMode } from '../lib/supabase';
 import {
   getCachedFolders,
   setCachedFolders,
@@ -24,9 +20,10 @@ import {
   ContinueListeningItem,
   MOCK_ROOT_FOLDERS,
 } from '../lib/cache';
-import { typography } from '../theme/typography';
-import { Ionicons } from '@expo/vector-icons';
-import { formatDuration } from '../lib/formatters';
+import { textStyles } from '../theme/typography';
+import { radius, spacing } from '../theme/tokens';
+import { formatRemaining } from '../lib/formatters';
+import { Equalizer } from '../components/ui/Equalizer';
 
 interface HomeScreenProps {
   navigation: any;
@@ -34,7 +31,10 @@ interface HomeScreenProps {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   const { colors } = useAppTheme();
-  const { playTrack } = useAudioPlayer();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const { playTrack, currentTrack, isPlaying } = useAudioPlayer();
+  const { openRecordingActions, openFolderActions } = useLibraryActions();
 
   const [folders, setFolders] = useState<Folder[]>([]);
   const [continueListening, setContinueListening] = useState<ContinueListeningItem[]>([]);
@@ -43,18 +43,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
 
   const loadData = useCallback(async () => {
     try {
-      // 1. Load Continue Listening items
       const recent = await getLocalContinueListening();
       setContinueListening(recent);
 
-      // 2. Try loading cached folders first for instant offline rendering
       const cached = await getCachedFolders(null);
       if (cached && cached.length > 0) {
         setFolders(cached);
         setIsLoading(false);
       }
 
-      // 3. Fetch fresh root folders from Supabase
       if (!isDemoMode) {
         const { data, error } = await supabase
           .from('folders')
@@ -68,15 +65,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
           await setCachedFolders(null, data as Folder[]);
         }
       } else {
-        // Demo fallback
         setFolders(MOCK_ROOT_FOLDERS);
         await setCachedFolders(null, MOCK_ROOT_FOLDERS);
       }
     } catch (err) {
       console.warn('Error loading home data:', err);
-      if (folders.length === 0) {
-        setFolders(MOCK_ROOT_FOLDERS);
-      }
+      setFolders((prev) => (prev.length === 0 ? MOCK_ROOT_FOLDERS : prev));
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -84,9 +78,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads external data (cache / network)
     loadData();
     const unsubscribe = navigation.addListener('focus', () => {
-      // Refresh continue listening on focus
       getLocalContinueListening().then(setContinueListening);
     });
     return unsubscribe;
@@ -97,213 +91,215 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
     loadData();
   };
 
-  const handleSearchSubmit = (query: string) => {
-    if (query.trim()) {
-      navigation.navigate('SearchScreen', { initialQuery: query.trim(), scopePath: null });
-    }
-  };
+  // Presentation only: root folders are split by their existing `type`.
+  const years = useMemo(() => folders.filter((f) => f.type === 'year_month'), [folders]);
+  const collections = useMemo(() => folders.filter((f) => f.type !== 'year_month'), [folders]);
+  const tileWidth = Math.floor((width - spacing.gutter * 2 - spacing.md) / 2);
+
+  const openFolder = (folder: Folder) => navigation.navigate('FolderScreen', { folder });
+  const folderLongPress = (folder: Folder) =>
+    openFolderActions({
+      folder,
+      onOpen: () => openFolder(folder),
+      onSearch: () =>
+        navigation.navigate('SearchScreen', { initialQuery: '', scopePath: folder.path, folderName: folder.name }),
+    });
 
   return (
-    <ScreenBackground>
-      <Header title="تلاوات المسجد الكبير" subtitle="التسجيلات والخطب والتلاوات القرآنية" />
-
-      {/* Global Search Bar */}
-      <SearchBar
-        placeholder="ابحث في جميع التسجيلات والمجلدات..."
-        onSearch={handleSearchSubmit}
-      />
-
-      <FlatList
-        data={folders}
-        keyExtractor={(item) => item.id}
+    <ScreenBackground washHeight={320}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={onRefresh}
             tintColor={colors.primary}
             colors={[colors.primary]}
+            progressBackgroundColor={colors.surface}
+            progressViewOffset={insets.top}
           />
         }
-        ListHeaderComponent={
-          <>
-            {/* Continue Listening Section (متابعة الاستماع) */}
-            {continueListening.length > 0 && (
-              <View style={styles.sectionContainer}>
-                <View style={styles.sectionHeader}>
-                  <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: typography.fontFamilyBold }]}>
-                    متابعة الاستماع
-                  </Text>
-                  <Ionicons name="time-outline" size={18} color={colors.accent} />
-                </View>
-
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.continueList}
-                >
-                  {continueListening.map((item) => {
-                    const ratio =
-                      item.audio.duration_seconds > 0
-                        ? Math.min(1, item.positionSeconds / item.audio.duration_seconds)
-                        : 0;
-
-                    return (
-                      <TouchableOpacity
-                        key={item.audio.id}
-                        style={[
-                          styles.continueCard,
-                          {
-                            backgroundColor: colors.card,
-                            borderColor: colors.borderLight,
-                          },
-                        ]}
-                        onPress={() => playTrack(item.audio, [], item.positionSeconds)}
-                        activeOpacity={0.8}
-                      >
-                        <View style={styles.continueCardContent}>
-                          <Text
-                            style={[
-                              styles.continueTitle,
-                              { color: colors.text, fontFamily: typography.fontFamilyBold },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {item.audio.title}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.continueSpeaker,
-                              { color: colors.textMuted, fontFamily: typography.fontFamily },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {item.audio.speaker}
-                          </Text>
-
-                          <View style={styles.continueMeta}>
-                            <Text style={[styles.continueTime, { color: colors.accent }]}>
-                              {formatDuration(item.positionSeconds)}
-                            </Text>
-                            <Ionicons name="play-circle" size={24} color={colors.primary} />
-                          </View>
-
-                          {/* Mini Progress */}
-                          <View style={[styles.progressBg, { backgroundColor: colors.borderLight }]}>
-                            <View
-                              style={[
-                                styles.progressFill,
-                                {
-                                  backgroundColor: colors.primary,
-                                  width: `${ratio * 100}%`,
-                                },
-                              ]}
-                            />
-                          </View>
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-            )}
-
-            {/* Folders Section Title */}
-            <View style={styles.sectionHeader}>
-              <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: typography.fontFamilyBold }]}>
-                الأقسام والمكتبة الصوتية
-              </Text>
-              <Ionicons name="folder-outline" size={18} color={colors.primary} />
-            </View>
-          </>
-        }
-        renderItem={({ item }) => (
-          <FolderCard
-            folder={item}
-            onPress={() => navigation.navigate('FolderScreen', { folder: item })}
-          />
-        )}
-        ListEmptyComponent={
-          isLoading ? (
-            <SkeletonList count={3} />
-          ) : (
-            <EmptyState
-              icon="folder-open-outline"
-              title="لا توجد مجلدات حالياً"
-              description="سيتم إضافة التلاوات والخطب قريباً."
+      >
+        <Header
+          large
+          transparent
+          eyebrow="تلاوات المسجد الكبير"
+          title="المكتبة"
+          actions={
+            <IconButton
+              icon="search"
+              tone="surface"
+              size={48}
+              accessibilityLabel="البحث في المكتبة"
+              onPress={() => navigation.navigate('SearchScreen', { initialQuery: '', scopePath: null })}
             />
-          )
-        }
-        contentContainerStyle={styles.listContent}
-      />
+          }
+        />
+
+        {continueListening.length > 0 && (
+          <View style={styles.section}>
+            <Text style={[textStyles.section, styles.sectionTitle, { color: colors.text }]} accessibilityRole="header">
+              متابعة الاستماع
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.hList}
+              decelerationRate="fast"
+              snapToInterval={286 + spacing.sm}
+              snapToAlignment="start"
+            >
+              {continueListening.map((item) => {
+                const total = item.audio.duration_seconds;
+                const ratio = total > 0 ? Math.min(1, item.positionSeconds / total) : 0;
+                const active = currentTrack?.id === item.audio.id;
+                return (
+                  <PressableScale
+                    key={item.audio.id}
+                    onPress={() => playTrack(item.audio, [], item.positionSeconds)}
+                    onLongPress={() => openRecordingActions(item.audio)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`متابعة ${item.audio.title}`}
+                    style={[styles.continueCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                  >
+                    <View>
+                      <CoverArt seed={item.audio.folder_id} size={72} radius={radius.lg} />
+                      {active && (
+                        <View style={[styles.continueBadge, { backgroundColor: colors.primary }]}>
+                          <Equalizer color={colors.textInverse} playing={isPlaying} size={14} />
+                        </View>
+                      )}
+                    </View>
+                    <View style={styles.continueText}>
+                      <Text style={[textStyles.itemStrong, { color: colors.text }]} numberOfLines={1}>
+                        {item.audio.title}
+                      </Text>
+                      {!!item.audio.speaker && (
+                        <Text style={[textStyles.meta, { color: colors.textMuted }]} numberOfLines={1}>
+                          {item.audio.speaker}
+                        </Text>
+                      )}
+                      <View style={styles.continueProgress}>
+                        <View style={[styles.track, { backgroundColor: colors.border }]}>
+                          <View style={[styles.fill, { backgroundColor: colors.blue, width: `${ratio * 100}%` }]} />
+                        </View>
+                        {total > 0 && (
+                          <Text style={[textStyles.meta, { color: colors.blueText, fontSize: 11 }]}>
+                            {formatRemaining(total - item.positionSeconds)}
+                          </Text>
+                        )}
+                      </View>
+                    </View>
+                  </PressableScale>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
+        {years.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHead}>
+              <Text style={[textStyles.section, { color: colors.text }]} accessibilityRole="header">
+                الأرشيف السنوي
+              </Text>
+              <Text style={[textStyles.meta, { color: colors.textMuted }]}>مرتّب بالأشهر</Text>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hList}>
+              {years.map((y, i) => (
+                <FolderCard
+                  key={y.id}
+                  folder={y}
+                  variant="year"
+                  caption={i === 0 ? 'الأحدث' : 'أرشيف'}
+                  onPress={() => openFolder(y)}
+                  onLongPress={() => folderLongPress(y)}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
+        <View style={styles.section}>
+          {(collections.length > 0 || isLoading) && (
+            <Text style={[textStyles.section, styles.sectionTitle, { color: colors.text }]} accessibilityRole="header">
+              المجموعات
+            </Text>
+          )}
+          {isLoading && folders.length === 0 ? (
+            <SkeletonTiles width={tileWidth} />
+          ) : collections.length > 0 ? (
+            <View style={styles.grid}>
+              {collections.map((f) => (
+                <FolderCard
+                  key={f.id}
+                  folder={f}
+                  variant="tile"
+                  width={tileWidth}
+                  onPress={() => openFolder(f)}
+                  onLongPress={() => folderLongPress(f)}
+                />
+              ))}
+            </View>
+          ) : folders.length === 0 ? (
+            <EmptyState
+              kind="empty"
+              title="المكتبة فارغة حالياً"
+              description="ستظهر التلاوات والخطب هنا فور إضافتها."
+              actionLabel="تحديث"
+              onAction={onRefresh}
+            />
+          ) : null}
+        </View>
+      </ScrollView>
+
+      {/* Keeps scrolled content from showing through the status bar. */}
+      <View style={[styles.statusScrim, { height: insets.top, backgroundColor: colors.background }]} pointerEvents="none" />
     </ScreenBackground>
   );
 };
 
 const styles = StyleSheet.create({
-  listContent: {
-    paddingBottom: 80,
-  },
-  sectionContainer: {
-    marginVertical: 6,
-  },
-  sectionHeader: {
+  content: { paddingBottom: spacing.xl, gap: spacing.xl },
+  section: { gap: spacing.sm },
+  sectionTitle: { paddingHorizontal: spacing.gutter },
+  sectionHead: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    marginVertical: 10,
+    paddingHorizontal: spacing.gutter,
   },
-  sectionTitle: {
-    fontSize: typography.sizes.md,
-    writingDirection: 'rtl',
-  },
-  continueList: {
-    paddingHorizontal: 16,
-    paddingBottom: 6,
-    gap: 12,
-  },
+  hList: { paddingHorizontal: spacing.gutter, gap: spacing.sm },
   continueCard: {
-    width: 200,
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: 'hidden',
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 4,
-  },
-  continueCardContent: {
-    padding: 12,
-  },
-  continueTitle: {
-    fontSize: typography.sizes.sm,
-    writingDirection: 'rtl',
-    marginBottom: 4,
-  },
-  continueSpeaker: {
-    fontSize: typography.sizes.xs,
-    writingDirection: 'rtl',
-    marginBottom: 8,
-  },
-  continueMeta: {
+    width: 286,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
+    gap: spacing.md,
+    padding: spacing.sm,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  continueTime: {
-    fontSize: 11,
-    fontWeight: 'bold',
+  continueBadge: {
+    position: 'absolute',
+    bottom: -4,
+    end: -4,
+    width: 28,
+    height: 28,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  progressBg: {
-    height: 4,
-    borderRadius: 2,
-    width: '100%',
-    overflow: 'hidden',
+  continueText: { flex: 1, minWidth: 0, gap: 4 },
+  continueProgress: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: 2 },
+  track: { flex: 1, height: 3, borderRadius: 2, overflow: 'hidden', direction: 'ltr' },
+  fill: { height: 3, borderRadius: 2 },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.lg,
+    columnGap: spacing.md,
+    paddingHorizontal: spacing.gutter,
   },
-  progressFill: {
-    height: '100%',
-    borderRadius: 2,
-  },
+  statusScrim: { position: 'absolute', top: 0, left: 0, right: 0, opacity: 0.94 },
 });

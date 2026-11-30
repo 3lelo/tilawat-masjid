@@ -1,14 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { View, TextInput, StyleSheet, TouchableOpacity } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { View, TextInput, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '../context/ThemeContext';
-import { typography } from '../theme/typography';
+import { textStyles } from '../theme/typography';
+import { radius, spacing } from '../theme/tokens';
 
 interface SearchBarProps {
   placeholder?: string;
   initialValue?: string;
   onSearch: (query: string) => void;
   debounceMs?: number;
+  autoFocus?: boolean;
 }
 
 export const SearchBar: React.FC<SearchBarProps> = ({
@@ -16,18 +18,20 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   initialValue = '',
   onSearch,
   debounceMs = 300,
+  autoFocus,
 }) => {
   const { colors } = useAppTheme();
   const [text, setText] = useState(initialValue);
+  const [focused, setFocused] = useState(false);
+  const onSearchRef = useRef(onSearch);
 
   useEffect(() => {
-    const handler = setTimeout(() => {
-      onSearch(text);
-    }, debounceMs);
+    onSearchRef.current = onSearch;
+  }, [onSearch]);
 
-    return () => {
-      clearTimeout(handler);
-    };
+  useEffect(() => {
+    const handler = setTimeout(() => onSearchRef.current(text), debounceMs);
+    return () => clearTimeout(handler);
   }, [text, debounceMs]);
 
   const handleClear = () => {
@@ -41,30 +45,35 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         styles.container,
         {
           backgroundColor: colors.surface,
-          borderColor: colors.border,
+          borderColor: focused ? colors.primaryLight : colors.border,
+          borderWidth: focused ? 1.5 : StyleSheet.hairlineWidth,
         },
       ]}
     >
-      <Ionicons name="search" size={20} color={colors.textMuted} style={styles.searchIcon} />
+      <Ionicons name="search" size={20} color={focused ? colors.primary : colors.textMuted} />
       <TextInput
-        style={[
-          styles.input,
-          {
-            color: colors.text,
-            fontFamily: typography.fontFamily,
-          },
-        ]}
+        style={[textStyles.item, styles.input, { color: colors.text }]}
         value={text}
         onChangeText={setText}
         placeholder={placeholder}
-        placeholderTextColor={colors.textMuted}
+        placeholderTextColor={colors.textFaint}
         returnKeyType="search"
-        textAlign="right"
+        autoFocus={autoFocus}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        accessibilityLabel={placeholder}
+        autoCorrect={false}
       />
       {text.length > 0 && (
-        <TouchableOpacity onPress={handleClear} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-          <Ionicons name="close-circle" size={18} color={colors.textMuted} />
-        </TouchableOpacity>
+        <Pressable
+          onPress={handleClear}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="مسح البحث"
+          style={[styles.clear, { backgroundColor: colors.surfaceSecondary }]}
+        >
+          <Ionicons name="close" size={14} color={colors.textMuted} />
+        </Pressable>
       )}
     </View>
   );
@@ -72,22 +81,23 @@ export const SearchBar: React.FC<SearchBarProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    height: 46,
-    marginHorizontal: 16,
-    marginVertical: 10,
-  },
-  searchIcon: {
-    marginLeft: 8,
+    gap: spacing.xs,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.md,
+    height: 52,
   },
   input: {
     flex: 1,
-    fontSize: typography.sizes.sm,
     paddingVertical: 0,
-    writingDirection: 'rtl',
+    fontSize: 16,
+  },
+  clear: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

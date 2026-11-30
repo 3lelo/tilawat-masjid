@@ -1,15 +1,29 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, PanResponder, Animated } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAudioPlayer } from '../context/AudioPlayerContext';
-import { typography } from '../theme/typography';
+import { usePlayerSheet } from '../context/PlayerSheetContext';
+import { textStyles } from '../theme/typography';
+import { radius, sizes, spacing, floating } from '../theme/tokens';
+import { CoverArt } from './CoverArt';
+import { Equalizer } from './ui/Equalizer';
+import { haptics } from '../lib/haptics';
 
+/**
+ * Floating mini-player, docked above the tabs.
+ *  - Tap → open the full player.
+ *  - Swipe up → the full player follows the finger; release past a threshold
+ *    (or with an upward flick) to open, otherwise it settles back.
+ *  - It fades out as the sheet rises, so the two read as one surface.
+ */
 export const MiniPlayer: React.FC = () => {
   const { colors } = useAppTheme();
+  const { sheetY, screenHeight, setPeeking } = usePlayerSheet();
   const {
     currentTrack,
     isPlaying,
+    isBuffering,
     position,
     duration,
     togglePlayPause,
@@ -18,121 +32,164 @@ export const MiniPlayer: React.FC = () => {
     isMiniPlayerDismissed,
   } = useAudioPlayer();
 
+  const openRef = useRef(openFullPlayer);
+  useEffect(() => {
+    openRef.current = openFullPlayer;
+  }, [openFullPlayer]);
+
+  // eslint-disable-next-line react-hooks/refs -- handlers run on touch only, never during render
+  const pan = useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => g.dy < -8 && Math.abs(g.dy) > Math.abs(g.dx) * 1.2,
+      onPanResponderGrant: () => setPeeking(true),
+      onPanResponderMove: (_, g) => {
+        sheetY.setValue(Math.max(0, screenHeight + Math.min(0, g.dy) * 1.1));
+      },
+      onPanResponderRelease: (_, g) => {
+        if (g.dy < -90 || g.vy < -0.5) {
+          openRef.current();
+        } else {
+          Animated.spring(sheetY, { toValue: screenHeight, damping: 26, stiffness: 260, useNativeDriver: true }).start(() =>
+            setPeeking(false)
+          );
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.timing(sheetY, { toValue: screenHeight, duration: 160, useNativeDriver: true }).start(() => setPeeking(false));
+      },
+    })
+  )[0];
+
   if (!currentTrack || isMiniPlayerDismissed) {
     return null;
   }
 
-  const progressPercent = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+  const progress = duration > 0 ? Math.min(1, position / duration) : 0;
+  const fade = sheetY.interpolate({
+    inputRange: [screenHeight * 0.65, screenHeight],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  });
 
   return (
-    <View style={[styles.wrapper, { backgroundColor: colors.surface, borderTopColor: colors.borderLight }]}>
-      {/* Top progress line */}
-      <View style={[styles.progressBarTrack, { backgroundColor: colors.borderLight }]}>
-        <View
-          style={[
-            styles.progressBarFill,
-            {
-              backgroundColor: colors.primary,
-              width: `${progressPercent}%`,
-            },
-          ]}
-        />
-      </View>
+    <Animated.View
+      {...pan.panHandlers}
+      style={[
+        styles.card,
+        floating(colors.shadow),
+        { backgroundColor: colors.dock, borderColor: colors.border, opacity: fade },
+      ]}
+    >
+      {/* Tiny grabber: hints that the card can be pulled up */}
+      <View style={[styles.grabber, { backgroundColor: colors.border }]} />
+      <View style={styles.row}>
+        <Pressable
+          onPress={() => {
+            haptics.light();
+            openFullPlayer();
+          }}
+          style={({ pressed }) => [styles.body, pressed && { opacity: 0.7 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`فتح المشغّل: ${currentTrack.title}`}
+          accessibilityHint="اسحب للأعلى أو اضغط لفتح المشغّل الكامل"
+        >
+          <View>
+            <CoverArt seed={currentTrack.folder_id} size={sizes.rowArt} radius={radius.sm} compact />
+            {isPlaying && (
+              <View style={[styles.eq, { backgroundColor: colors.primary }]}>
+                <Equalizer color={colors.textInverse} playing size={10} />
+              </View>
+            )}
+          </View>
+          <View style={styles.textColumn}>
+            <Text style={[textStyles.itemStrong, styles.title, { color: colors.text }]} numberOfLines={1}>
+              {currentTrack.title}
+            </Text>
+            {!!currentTrack.speaker && (
+              <Text style={[textStyles.meta, { color: colors.textMuted }]} numberOfLines={1}>
+                {currentTrack.speaker}
+              </Text>
+            )}
+          </View>
+        </Pressable>
 
-      <View style={styles.innerRow}>
-        {/* Play / Pause */}
-        <TouchableOpacity
-          style={[styles.playButton, { backgroundColor: colors.primary }]}
-          onPress={togglePlayPause}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        <Pressable
+          onPress={() => {
+            haptics.light();
+            togglePlayPause();
+          }}
+          style={({ pressed }) => [
+            styles.playButton,
+            { backgroundColor: colors.primary },
+            pressed && { opacity: 0.85, transform: [{ scale: 0.95 }] },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
         >
           <Ionicons
-            name={isPlaying ? 'pause' : 'play'}
-            size={18}
+            name={isBuffering ? 'ellipsis-horizontal' : isPlaying ? 'pause' : 'play'}
+            size={20}
             color={colors.textInverse}
-            style={!isPlaying ? { marginRight: -2 } : undefined}
+            style={!isPlaying && !isBuffering ? styles.playIconNudge : undefined}
           />
-        </TouchableOpacity>
+        </Pressable>
 
-        {/* Track info - tap to open full player */}
-        <TouchableOpacity
-          style={styles.textColumn}
-          onPress={openFullPlayer}
-          activeOpacity={0.7}
-        >
-          <Text
-            style={[styles.title, { color: colors.text, fontFamily: typography.fontFamilyBold }]}
-            numberOfLines={1}
-          >
-            {currentTrack.title}
-          </Text>
-          <Text
-            style={[styles.speaker, { color: colors.textMuted, fontFamily: typography.fontFamily }]}
-            numberOfLines={1}
-          >
-            {currentTrack.speaker}
-          </Text>
-        </TouchableOpacity>
-
-        {/* Dismiss mini-player button */}
-        <TouchableOpacity
-          style={styles.closeButton}
+        <Pressable
           onPress={dismissMiniPlayer}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          style={({ pressed }) => [styles.iconButton, pressed && { opacity: 0.6 }]}
+          accessibilityRole="button"
+          accessibilityLabel="إخفاء المشغّل المصغّر"
+          hitSlop={4}
         >
-          <Ionicons name="close" size={20} color={colors.textMuted} />
-        </TouchableOpacity>
+          <Ionicons name="close" size={20} color={colors.textFaint} />
+        </Pressable>
       </View>
-    </View>
+
+      <View style={[styles.track, { backgroundColor: colors.border }]}>
+        <View style={[styles.fill, { backgroundColor: colors.blue, width: `${progress * 100}%` }]} />
+      </View>
+    </Animated.View>
   );
 };
 
 const styles = StyleSheet.create({
-  wrapper: {
-    borderTopWidth: 1,
-    elevation: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
+  card: {
+    marginHorizontal: sizes.dockInset,
+    marginBottom: spacing.xs,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  progressBarTrack: {
-    height: 3,
-    width: '100%',
-  },
-  progressBarFill: {
-    height: 3,
-  },
-  innerRow: {
+  grabber: { position: 'absolute', top: 4, alignSelf: 'center', width: 28, height: 3, borderRadius: 2, opacity: 0.8 },
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    justifyContent: 'space-between',
+    height: sizes.miniPlayer,
+    paddingHorizontal: spacing.xs,
+    gap: spacing.xxs,
   },
-  playButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+  body: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: sizes.touch },
+  eq: {
+    position: 'absolute',
+    bottom: -3,
+    end: -3,
+    width: 20,
+    height: 20,
+    borderRadius: 7,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: 12,
   },
-  textColumn: {
-    flex: 1,
-    alignItems: 'flex-start',
+  textColumn: { flex: 1, minWidth: 0 },
+  title: { fontSize: 14, lineHeight: 22 },
+  playButton: {
+    width: sizes.iconButton,
+    height: sizes.iconButton,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  title: {
-    fontSize: typography.sizes.sm,
-    writingDirection: 'rtl',
-  },
-  speaker: {
-    fontSize: typography.sizes.xs,
-    marginTop: 2,
-    writingDirection: 'rtl',
-  },
-  closeButton: {
-    padding: 6,
-    marginRight: 4,
-  },
+  // Optical centring; a transform because margins mirror under forced RTL.
+  playIconNudge: { transform: [{ translateX: 1.5 }] },
+  iconButton: { width: 40, height: sizes.iconButton, alignItems: 'center', justifyContent: 'center' },
+  track: { height: 2, marginHorizontal: spacing.md, marginBottom: 6, borderRadius: 1, overflow: 'hidden', direction: 'ltr' },
+  fill: { height: 2, borderRadius: 1 },
 });

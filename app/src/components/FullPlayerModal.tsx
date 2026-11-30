@@ -1,28 +1,70 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Modal,
-  View,
-  Text,
+  Animated,
+  BackHandler,
+  PanResponder,
   StyleSheet,
-  TouchableOpacity,
-  SafeAreaView,
-  Alert,
+  Text,
+  View,
   ActivityIndicator,
+  Pressable,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAudioPlayer, RepeatMode, SleepTimerOption } from '../context/AudioPlayerContext';
 import { useAuth } from '../context/AuthContext';
+import { usePlayerSheet } from '../context/PlayerSheetContext';
+import { useLibraryActions } from '../context/LibraryActionsContext';
+import { useToast } from './ui/Toast';
 import { IslamicPattern } from '../theme/IslamicPattern';
-import { typography } from '../theme/typography';
-import { formatDuration } from '../lib/formatters';
-import { downloadAudioFile, isAudioDownloaded } from '../lib/storage';
+import { textStyles } from '../theme/typography';
+import { motion, radius, spacing } from '../theme/tokens';
+import { formatArabicDate, formatDuration } from '../lib/formatters';
+import { haptics } from '../lib/haptics';
+import { useReducedMotion } from '../hooks/useReducedMotion';
+import { IconButton } from './ui/IconButton';
+import { BottomSheet, SheetOption } from './ui/BottomSheet';
+import { ConfirmDialog } from './ui/ConfirmDialog';
+import { PressableScale } from './ui/PressableScale';
+import { SeekBar } from './player/SeekBar';
+import { PlayerArtwork } from './player/PlayerArtwork';
 
+const SPEED_OPTIONS = [0.75, 1.0, 1.25, 1.5, 2.0];
+const SLEEP_OPTIONS: { label: string; value: SleepTimerOption }[] = [
+  { label: 'إيقاف المؤقّت', value: null },
+  { label: '١٥ دقيقة', value: 15 },
+  { label: '٣٠ دقيقة', value: 30 },
+  { label: 'ساعة', value: 60 },
+  { label: 'عند نهاية التسجيل', value: 'end_of_file' },
+];
+const REPEAT_LABEL: Record<RepeatMode, string> = {
+  off: 'بلا تكرار',
+  repeat_one: 'تكرار التسجيل',
+  repeat_folder: 'تكرار المجموعة',
+};
+
+/**
+ * Full player. Rendered as an overlay sheet (not a Modal) so it shares one
+ * continuous position with the mini-player:
+ *  - swipe the mini-player up / tap it → sheet follows and opens
+ *  - swipe down anywhere outside the seek bar & artwork → collapses
+ *  - Android back → collapses
+ */
 export const FullPlayerModal: React.FC = () => {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { user } = useAuth();
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  const toast = useToast();
+  const { sheetY, screenHeight, peeking, setPeeking } = usePlayerSheet();
+  const { isDownloaded, downloadingId, download, confirmRemove } = useLibraryActions();
   const {
     currentTrack,
+    queue,
     isPlaying,
     isBuffering,
     position,
@@ -46,547 +88,367 @@ export const FullPlayerModal: React.FC = () => {
     toggleFavourite,
   } = useAudioPlayer();
 
-  const [isDownloaded, setIsDownloaded] = useState<boolean>(false);
-  const [isDownloading, setIsDownloading] = useState<boolean>(false);
-  const [downloadProgress, setDownloadProgress] = useState<number>(0);
-  const [showSpeedMenu, setShowSpeedMenu] = useState<boolean>(false);
-  const [showSleepMenu, setShowSleepMenu] = useState<boolean>(false);
-
-  // Check download state
+  const [mounted, setMounted] = useState(false);
+  const [sheet, setSheet] = useState<'speed' | 'sleep' | null>(null);
+  const [loginPrompt, setLoginPrompt] = useState(false);
+  // Mount as soon as it opens (render-time update, no extra effect pass).
+  if (isFullPlayerVisible && !mounted) setMounted(true);
+  const closeRef = useRef(closeFullPlayer);
   useEffect(() => {
-    if (currentTrack) {
-      isAudioDownloaded(currentTrack.id)
-        .then(setIsDownloaded)
-        .catch(() => {});
+    closeRef.current = closeFullPlayer;
+  }, [closeFullPlayer]);
+
+  // Open / close animation driven by the context flag.
+  useEffect(() => {
+    if (isFullPlayerVisible) {
+      setPeeking(false);
+      haptics.medium();
+      toast.setPlayerOpen(true);
+      if (reduced) {
+        sheetY.setValue(0);
+      } else {
+        Animated.spring(sheetY, { toValue: 0, damping: 30, stiffness: 240, mass: 1, useNativeDriver: true }).start();
+      }
+    } else if (mounted) {
+      toast.setPlayerOpen(false);
+      Animated.timing(sheetY, {
+        toValue: screenHeight,
+        duration: reduced ? 0 : motion.slow,
+        easing: motion.easing,
+        useNativeDriver: true,
+      }).start(({ finished }) => finished && setMounted(false));
     }
-  }, [currentTrack]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFullPlayerVisible]);
 
-  if (!currentTrack) return null;
+  // Android hardware / gesture back collapses the player.
+  useEffect(() => {
+    if (!isFullPlayerVisible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, [isFullPlayerVisible]);
 
-  const progressPercent = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
+  // Swipe-down-to-collapse on the sheet body.
+  // eslint-disable-next-line react-hooks/refs -- handlers run on touch only, never during render
+  const pan = useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => g.dy > 10 && g.dy > Math.abs(g.dx) * 1.5,
+      onPanResponderMove: (_, g) => sheetY.setValue(Math.max(0, g.dy)),
+      onPanResponderRelease: (_, g) => {
+        if (g.dy > 140 || g.vy > 0.9) {
+          closeRef.current();
+        } else {
+          Animated.spring(sheetY, { toValue: 0, damping: 26, stiffness: 260, useNativeDriver: true }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(sheetY, { toValue: 0, useNativeDriver: true }).start();
+      },
+    })
+  )[0];
 
-  const handleDownload = async () => {
-    if (!currentTrack || isDownloaded || isDownloading) return;
-    try {
-      setIsDownloading(true);
-      await downloadAudioFile(currentTrack, (p) => setDownloadProgress(p));
-      setIsDownloaded(true);
-      Alert.alert('تم التنزيل بنجاح', 'تم حفظ التلاوة للاستماع بدون إنترنت.');
-    } catch (err: any) {
-      Alert.alert('خطأ في التنزيل', err.message || 'تعذر تنزيل الملف');
-    } finally {
-      setIsDownloading(false);
-    }
-  };
+  if (!currentTrack || (!mounted && !peeking && !isFullPlayerVisible)) return null;
 
-  const handleToggleFavourite = async () => {
+  const index = queue.findIndex((q) => q.id === currentTrack.id);
+  const canNext = index >= 0 && index < queue.length - 1;
+  const canPrevious = queue.length > 0;
+  const downloaded = isDownloaded(currentTrack.id);
+  const downloading = downloadingId === currentTrack.id;
+
+  const artSize = Math.min(width - spacing.gutter * 2 - 20, height * 0.4, 360);
+
+  const handleFavourite = async () => {
     if (!user) {
-      Alert.alert(
-        'تسجيل الدخول مطلوب',
-        'يرجى تسجيل الدخول بحساب Google لحفظ التلاوة في قائمة المفضلة ومزامنتها.',
-        [{ text: 'حسناً' }]
-      );
+      setLoginPrompt(true);
       return;
     }
-    await toggleFavourite();
+    haptics.light();
+    const now = await toggleFavourite();
+    toast.show({ kind: 'success', icon: now ? 'heart' : 'heart-outline', message: now ? 'أُضيف إلى المفضلة' : 'أُزيل من المفضلة' });
   };
 
   const cycleRepeatMode = () => {
     const modes: RepeatMode[] = ['off', 'repeat_one', 'repeat_folder'];
-    const nextIdx = (modes.indexOf(repeatMode) + 1) % modes.length;
-    setRepeatMode(modes[nextIdx]);
+    const next = modes[(modes.indexOf(repeatMode) + 1) % modes.length];
+    haptics.selection();
+    setRepeatMode(next);
   };
 
-  const speedOptions = [0.75, 1.0, 1.25, 1.5, 2.0];
-  const sleepOptions: { label: string; value: SleepTimerOption }[] = [
-    { label: 'إيقاف المؤقت', value: null },
-    { label: '15 دقيقة', value: 15 },
-    { label: '30 دقيقة', value: 30 },
-    { label: '60 دقيقة', value: 60 },
-    { label: 'نهاية المقطع', value: 'end_of_file' },
-  ];
+  const onPlayPause = () => {
+    haptics.light();
+    togglePlayPause();
+  };
+
+  const sleepActive = sleepTimer !== null;
+  const sleepText =
+    sleepTimer === 'end_of_file'
+      ? 'نهاية التسجيل'
+      : sleepTimerRemainingSeconds
+        ? formatDuration(sleepTimerRemainingSeconds)
+        : 'المؤقّت';
+
+  const meta = [currentTrack.speaker, currentTrack.recorded_at ? formatArabicDate(currentTrack.recorded_at) : null]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
-    <Modal
-      visible={isFullPlayerVisible}
-      animationType="slide"
-      presentationStyle="fullScreen"
-      onRequestClose={closeFullPlayer}
+    <Animated.View
+      style={[styles.sheet, { transform: [{ translateY: sheetY }] }]}
+      accessibilityViewIsModal
+      importantForAccessibility="yes"
     >
-      <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-        <IslamicPattern color={colors.patternFill} opacity={colors.patternOpacity * 1.5} />
+      {/* Ground: tonal gradient + whisper of lattice */}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>
+        <Svg width="100%" height="100%">
+          <Defs>
+            <LinearGradient id="player-bg" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={isDark ? '#1E2B24' : '#DCE8E0'} />
+              <Stop offset="0.55" stopColor={isDark ? '#17211C' : '#EEF3F2'} />
+              <Stop offset="1" stopColor={colors.background} />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill="url(#player-bg)" />
+        </Svg>
+        <IslamicPattern color={colors.patternFill} opacity={colors.patternOpacity} />
+      </View>
 
-        {/* Top bar with dismiss button */}
+      <View
+        {...pan.panHandlers}
+        style={[styles.body, { paddingTop: insets.top + spacing.xxs, paddingBottom: Math.max(insets.bottom, spacing.md) + spacing.xs }]}
+      >
+        {/* Grabber: visual cue that the sheet can be swiped down */}
+        <View style={[styles.grabber, { backgroundColor: colors.border }]} />
+
         <View style={styles.topBar}>
-          <TouchableOpacity
-            style={[styles.iconCircle, { backgroundColor: colors.surface }]}
-            onPress={closeFullPlayer}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          >
-            <Ionicons name="chevron-down" size={24} color={colors.text} />
-          </TouchableOpacity>
-
-          <Text style={[styles.nowPlayingTitle, { color: colors.textMuted, fontFamily: typography.fontFamilyMedium }]}>
-            مشغل التلاوات
-          </Text>
-
-          <TouchableOpacity
-            style={[styles.iconCircle, { backgroundColor: colors.surface }]}
-            onPress={handleToggleFavourite}
-          >
-            <Ionicons
-              name={isFavourite ? 'heart' : 'heart-outline'}
-              size={22}
-              color={isFavourite ? colors.danger : colors.textMuted}
-            />
-          </TouchableOpacity>
-        </View>
-
-        {/* Central Artwork Card */}
-        <View style={styles.artworkContainer}>
-          <View
-            style={[
-              styles.artworkCard,
-              {
-                backgroundColor: colors.surfaceElevated,
-                borderColor: colors.borderLight,
-              },
-            ]}
-          >
-            <IslamicPattern color={colors.primary} opacity={0.12} />
-            <View style={[styles.emblemCircle, { backgroundColor: `${colors.primary}18` }]}>
-              <Ionicons name="mic-outline" size={54} color={colors.primary} />
+          <IconButton icon="chevron-down" accessibilityLabel="تصغير المشغّل" onPress={closeFullPlayer} size={48} iconSize={24} />
+          <View style={styles.topCenter}>
+            <Text style={[textStyles.meta, { color: colors.textMuted, fontSize: 11 }]}>يُشغَّل الآن</Text>
+            {queue.length > 1 && index >= 0 && (
+              <Text style={[textStyles.overline, { color: colors.text }]}>
+                {index + 1} من {queue.length}
+              </Text>
+            )}
+          </View>
+          {downloading ? (
+            <View style={styles.topAction}>
+              <ActivityIndicator size="small" color={colors.blue} />
             </View>
-            <Text style={[styles.mosqueBadge, { color: colors.primary, fontFamily: typography.fontFamilyBold }]}>
-              تلاوات المسجد الكبير
-            </Text>
-          </View>
-        </View>
-
-        {/* Track Metadata */}
-        <View style={styles.metaContainer}>
-          <Text
-            style={[styles.trackTitle, { color: colors.text, fontFamily: typography.fontFamilyBold }]}
-            numberOfLines={2}
-          >
-            {currentTrack.title}
-          </Text>
-          <Text
-            style={[styles.trackSpeaker, { color: colors.accent, fontFamily: typography.fontFamilyMedium }]}
-          >
-            {currentTrack.speaker}
-          </Text>
-        </View>
-
-        {/* Progress Bar & Seek */}
-        <View style={styles.seekContainer}>
-          <TouchableOpacity
-            style={[styles.seekTrack, { backgroundColor: colors.border }]}
-            activeOpacity={1}
-            onPress={(e) => {
-              const { locationX } = e.nativeEvent || {};
-              if (typeof locationX === 'number' && !isNaN(locationX) && duration > 0) {
-                // seek on tap approximate width ~ 320
-                const ratio = Math.max(0, Math.min(1, locationX / 320));
-                seekTo(ratio * duration);
-              }
-            }}
-          >
-            <View
-              style={[
-                styles.seekFill,
-                {
-                  backgroundColor: colors.primary,
-                  width: `${progressPercent * 100}%`,
-                },
-              ]}
+          ) : (
+            <IconButton
+              icon={downloaded ? 'checkmark-circle' : 'arrow-down-circle-outline'}
+              color={downloaded ? colors.primary : colors.text}
+              accessibilityLabel={downloaded ? 'محفوظ على الجهاز — اضغط للحذف' : 'تنزيل للاستماع دون اتصال'}
+              onPress={() => (downloaded ? confirmRemove(currentTrack) : download(currentTrack))}
+              size={48}
             />
-          </TouchableOpacity>
-
-          <View style={styles.timeRow}>
-            <Text style={[styles.timeText, { color: colors.textMuted }]}>
-              {formatDuration(position)}
-            </Text>
-            <Text style={[styles.timeText, { color: colors.textMuted }]}>
-              {formatDuration(Math.max(0, duration - position))}
-            </Text>
-          </View>
+          )}
         </View>
 
-        {/* Main Controls Row */}
-        <View style={styles.controlsRow}>
-          {/* Previous Track */}
-          <TouchableOpacity style={styles.navButton} onPress={skipToPrevious}>
-            <Ionicons name="play-skip-back" size={26} color={colors.text} />
-          </TouchableOpacity>
+        <View style={styles.artWrap}>
+          <PlayerArtwork
+            seed={currentTrack.folder_id}
+            trackId={currentTrack.id}
+            size={artSize}
+            playing={isPlaying}
+            canNext={canNext}
+            canPrevious={canPrevious}
+            onNext={skipToNext}
+            onPrevious={skipToPrevious}
+          />
+        </View>
 
-          {/* Backward 15s */}
-          <TouchableOpacity style={styles.seek15Button} onPress={skipBackward15}>
-            <Ionicons name="refresh" size={24} color={colors.text} style={{ transform: [{ scaleX: -1 }] }} />
+        <View style={styles.titleRow}>
+          <View style={styles.titleCol}>
+            <Text style={[textStyles.title, { color: colors.text }]} numberOfLines={2} accessibilityRole="header">
+              {currentTrack.title}
+            </Text>
+            {!!meta && (
+              <Text style={[textStyles.body, { color: colors.textMuted }]} numberOfLines={1}>
+                {meta}
+              </Text>
+            )}
+          </View>
+          <IconButton
+            icon={isFavourite ? 'heart' : 'heart-outline'}
+            tone="soft"
+            selected={isFavourite}
+            color={colors.primary}
+            accessibilityLabel={isFavourite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+            onPress={handleFavourite}
+            size={48}
+          />
+        </View>
+
+        <View style={styles.seek}>
+          <SeekBar position={position} duration={duration} onSeek={seekTo} />
+        </View>
+
+        {/* Transport: kept LTR like most Arabic media apps */}
+        <View style={styles.controls}>
+          <IconButton icon="play-skip-back" accessibilityLabel="السابق" onPress={skipToPrevious} size={52} iconSize={24} disabled={!canPrevious} />
+          <Pressable onPress={skipBackward15} accessibilityRole="button" accessibilityLabel="رجوع ١٥ ثانية" style={styles.seek15} hitSlop={4}>
+            <Ionicons name="refresh" size={28} color={colors.text} style={styles.mirror} />
             <Text style={[styles.seek15Text, { color: colors.text }]}>15</Text>
-          </TouchableOpacity>
-
-          {/* Big Play / Pause */}
-          <TouchableOpacity
-            style={[styles.mainPlayButton, { backgroundColor: colors.primary }]}
-            onPress={togglePlayPause}
-            activeOpacity={0.8}
+          </Pressable>
+          <PressableScale
+            onPress={onPlayPause}
+            scaleTo={0.94}
+            accessibilityRole="button"
+            accessibilityLabel={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+            style={[styles.play, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
           >
             {isBuffering ? (
-              <ActivityIndicator color={colors.textInverse} size="small" />
+              <ActivityIndicator color={colors.textInverse} />
             ) : (
-              <Ionicons
-                name={isPlaying ? 'pause' : 'play'}
-                size={34}
-                color={colors.textInverse}
-                style={!isPlaying ? { marginRight: -3 } : undefined}
-              />
+              <Ionicons name={isPlaying ? 'pause' : 'play'} size={32} color={colors.textInverse} style={!isPlaying ? styles.playNudge : undefined} />
             )}
-          </TouchableOpacity>
-
-          {/* Forward 15s */}
-          <TouchableOpacity style={styles.seek15Button} onPress={skipForward15}>
-            <Ionicons name="refresh" size={24} color={colors.text} />
+          </PressableScale>
+          <Pressable onPress={skipForward15} accessibilityRole="button" accessibilityLabel="تقديم ١٥ ثانية" style={styles.seek15} hitSlop={4}>
+            <Ionicons name="refresh" size={28} color={colors.text} />
             <Text style={[styles.seek15Text, { color: colors.text }]}>15</Text>
-          </TouchableOpacity>
-
-          {/* Next Track */}
-          <TouchableOpacity style={styles.navButton} onPress={skipToNext}>
-            <Ionicons name="play-skip-forward" size={26} color={colors.text} />
-          </TouchableOpacity>
+          </Pressable>
+          <IconButton icon="play-skip-forward" accessibilityLabel="التالي" onPress={skipToNext} size={52} iconSize={24} disabled={!canNext} />
         </View>
 
-        {/* Bottom Options Row (Speed, Repeat, Sleep, Download) */}
-        <View style={styles.optionsRow}>
-          {/* Repeat */}
-          <TouchableOpacity
-            style={[
-              styles.optionItem,
-              repeatMode !== 'off' && { backgroundColor: `${colors.primary}18`, borderRadius: 12 },
-            ]}
+        <View style={[styles.options, { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.7)', borderColor: colors.border }]}>
+          <PressableScale onPress={() => setSheet('speed')} style={styles.option} accessibilityRole="button" accessibilityLabel={`سرعة التشغيل ${playbackSpeed}`}>
+            <Text style={[textStyles.itemStrong, styles.ltr, { color: playbackSpeed !== 1 ? colors.blueText : colors.text }]}>{playbackSpeed}×</Text>
+            <Text style={[textStyles.label, { color: colors.textMuted, fontFamily: textStyles.meta.fontFamily }]}>السرعة</Text>
+          </PressableScale>
+          <PressableScale
+            onPress={() => setSheet('sleep')}
+            style={[styles.option, sleepActive && { backgroundColor: colors.blueSoft }]}
+            accessibilityRole="button"
+            accessibilityLabel="مؤقّت النوم"
+          >
+            <Ionicons name={sleepActive ? 'moon' : 'moon-outline'} size={20} color={sleepActive ? colors.blueText : colors.text} />
+            <Text style={[textStyles.label, { color: sleepActive ? colors.blueText : colors.textMuted, fontFamily: textStyles.meta.fontFamily }]} numberOfLines={1}>
+              {sleepText}
+            </Text>
+          </PressableScale>
+          <PressableScale
             onPress={cycleRepeatMode}
+            style={[styles.option, repeatMode !== 'off' && { backgroundColor: colors.blueSoft }]}
+            accessibilityRole="button"
+            accessibilityLabel={REPEAT_LABEL[repeatMode]}
           >
-            <Ionicons
-              name={repeatMode === 'repeat_one' ? 'repeat' : 'repeat-outline'}
-              size={22}
-              color={repeatMode !== 'off' ? colors.primary : colors.textMuted}
-            />
-            <Text
-              style={[
-                styles.optionLabel,
-                { color: repeatMode !== 'off' ? colors.primary : colors.textMuted },
-              ]}
-            >
-              {repeatMode === 'repeat_one' ? 'مقطع' : repeatMode === 'repeat_folder' ? 'مجلد' : 'تكرار'}
+            <Ionicons name="repeat" size={20} color={repeatMode !== 'off' ? colors.blueText : colors.text} />
+            <Text style={[textStyles.label, { color: repeatMode !== 'off' ? colors.blueText : colors.textMuted, fontFamily: textStyles.meta.fontFamily }]} numberOfLines={1}>
+              {REPEAT_LABEL[repeatMode]}
             </Text>
-          </TouchableOpacity>
-
-          {/* Speed */}
-          <TouchableOpacity
-            style={styles.optionItem}
-            onPress={() => setShowSpeedMenu(!showSpeedMenu)}
-          >
-            <Text style={[styles.speedText, { color: colors.text, fontFamily: typography.fontFamilyBold }]}>
-              {playbackSpeed}x
-            </Text>
-            <Text style={[styles.optionLabel, { color: colors.textMuted }]}>السرعة</Text>
-          </TouchableOpacity>
-
-          {/* Sleep Timer */}
-          <TouchableOpacity
-            style={[
-              styles.optionItem,
-              sleepTimer !== null && { backgroundColor: `${colors.primary}18`, borderRadius: 12 },
-            ]}
-            onPress={() => setShowSleepMenu(!showSleepMenu)}
-          >
-            <Ionicons
-              name={sleepTimer !== null ? 'timer' : 'timer-outline'}
-              size={22}
-              color={sleepTimer !== null ? colors.primary : colors.textMuted}
-            />
-            <Text
-              style={[
-                styles.optionLabel,
-                { color: sleepTimer !== null ? colors.primary : colors.textMuted },
-              ]}
-            >
-              {sleepTimerRemainingSeconds
-                ? `${Math.ceil(sleepTimerRemainingSeconds / 60)} د`
-                : 'نوم'}
-            </Text>
-          </TouchableOpacity>
-
-          {/* Download Offline */}
-          <TouchableOpacity style={styles.optionItem} onPress={handleDownload}>
-            {isDownloading ? (
-              <ActivityIndicator size="small" color={colors.primary} />
-            ) : (
-              <Ionicons
-                name={isDownloaded ? 'checkmark-circle' : 'cloud-download-outline'}
-                size={22}
-                color={isDownloaded ? colors.primary : colors.textMuted}
-              />
-            )}
-            <Text
-              style={[
-                styles.optionLabel,
-                { color: isDownloaded ? colors.primary : colors.textMuted },
-              ]}
-            >
-              {isDownloaded ? 'محمّل' : isDownloading ? `${Math.round(downloadProgress * 100)}%` : 'تنزيل'}
-            </Text>
-          </TouchableOpacity>
+          </PressableScale>
         </View>
+      </View>
 
-        {/* Speed Selection Overlay */}
-        {showSpeedMenu && (
-          <View style={[styles.popupOverlay, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
-            <Text style={[styles.popupTitle, { color: colors.text, fontFamily: typography.fontFamilyBold }]}>
-              سرعة التشغيل
-            </Text>
-            <View style={styles.speedOptionsGrid}>
-              {speedOptions.map((speed) => (
-                <TouchableOpacity
-                  key={speed}
-                  style={[
-                    styles.speedOptionBtn,
-                    {
-                      backgroundColor: playbackSpeed === speed ? colors.primary : colors.cardHighlight,
-                    },
-                  ]}
-                  onPress={() => {
-                    setPlaybackSpeed(speed);
-                    setShowSpeedMenu(false);
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: playbackSpeed === speed ? colors.textInverse : colors.text,
-                      fontFamily: typography.fontFamilyBold,
-                    }}
-                  >
-                    {speed}x
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        )}
-
-        {/* Sleep Timer Selection Overlay */}
-        {showSleepMenu && (
-          <View style={[styles.popupOverlay, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
-            <Text style={[styles.popupTitle, { color: colors.text, fontFamily: typography.fontFamilyBold }]}>
-              مؤقت إيقاف التشغيل
-            </Text>
-            {sleepOptions.map((opt) => (
-              <TouchableOpacity
-                key={String(opt.value)}
-                style={[
-                  styles.sleepOptionRow,
-                  {
-                    backgroundColor: sleepTimer === opt.value ? `${colors.primary}18` : 'transparent',
-                  },
-                ]}
+      <BottomSheet
+        visible={sheet === 'speed'}
+        onClose={() => setSheet(null)}
+        title="سرعة التشغيل"
+        trailing={<Text style={[textStyles.itemStrong, styles.ltr, { color: colors.blueText }]}>{playbackSpeed}×</Text>}
+      >
+        <View style={styles.speedGrid}>
+          {SPEED_OPTIONS.map((sp) => {
+            const sel = playbackSpeed === sp;
+            return (
+              <PressableScale
+                key={sp}
                 onPress={() => {
-                  setSleepTimer(opt.value);
-                  setShowSleepMenu(false);
+                  haptics.selection();
+                  setPlaybackSpeed(sp);
+                  setSheet(null);
                 }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: sel }}
+                style={[styles.speedBtn, { backgroundColor: sel ? colors.primary : colors.surfaceSecondary }]}
               >
-                <Text
-                  style={{
-                    color: sleepTimer === opt.value ? colors.primary : colors.text,
-                    fontFamily: typography.fontFamily,
-                  }}
-                >
-                  {opt.label}
-                </Text>
-                {sleepTimer === opt.value && (
-                  <Ionicons name="checkmark" size={18} color={colors.primary} />
-                )}
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
-      </SafeAreaView>
-    </Modal>
+                <Text style={[textStyles.itemStrong, styles.ltr, { color: sel ? colors.textInverse : colors.text }]}>{`${sp}×`}</Text>
+              </PressableScale>
+            );
+          })}
+        </View>
+      </BottomSheet>
+
+      <BottomSheet
+        visible={sheet === 'sleep'}
+        onClose={() => setSheet(null)}
+        title="مؤقّت النوم"
+        trailing={
+          sleepActive ? (
+            <Text style={[textStyles.meta, { color: colors.blueText }]}>
+              {sleepTimer === 'end_of_file' ? 'عند نهاية التسجيل' : `يتوقف بعد ${sleepText}`}
+            </Text>
+          ) : undefined
+        }
+      >
+        {SLEEP_OPTIONS.map((opt) => (
+          <SheetOption
+            key={String(opt.value)}
+            label={opt.label}
+            selected={sleepTimer === opt.value}
+            onPress={() => {
+              haptics.selection();
+              setSleepTimer(opt.value);
+              setSheet(null);
+              if (opt.value !== null) toast.show({ kind: 'info', icon: 'moon-outline', message: `سيتوقف التشغيل ${opt.value === 'end_of_file' ? 'عند نهاية التسجيل' : `بعد ${opt.label}`}` });
+            }}
+          />
+        ))}
+      </BottomSheet>
+
+      <ConfirmDialog
+        visible={loginPrompt}
+        icon="heart-outline"
+        title="تسجيل الدخول مطلوب"
+        message="سجّل الدخول بحساب Google لحفظ التسجيل في المفضلة ومزامنته بين أجهزتك."
+        confirmLabel="حسناً"
+        hideCancel
+        onConfirm={() => setLoginPrompt(false)}
+        onCancel={() => setLoginPrompt(false)}
+      />
+    </Animated.View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    paddingHorizontal: 20,
-    justifyContent: 'space-between',
-    paddingBottom: 20,
+  sheet: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, elevation: 30, borderTopLeftRadius: radius.xxl, borderTopRightRadius: radius.xxl, overflow: 'hidden' },
+  body: { flex: 1, paddingHorizontal: spacing.gutter },
+  grabber: { width: 36, height: 4, borderRadius: 2, alignSelf: 'center', marginTop: spacing.xxs },
+  topBar: { flexDirection: 'row', alignItems: 'center', marginHorizontal: -spacing.xs, minHeight: 56 },
+  topCenter: { flex: 1, alignItems: 'center' },
+  topAction: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  artWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 200 },
+  titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  titleCol: { flex: 1, minWidth: 0, gap: 4 },
+  seek: { marginTop: spacing.lg },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', direction: 'ltr', marginTop: spacing.sm },
+  seek15: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center' },
+  seek15Text: { position: 'absolute', fontSize: 9, fontFamily: textStyles.overline.fontFamily, marginTop: 2 },
+  mirror: { transform: [{ scaleX: -1 }] },
+  play: {
+    width: 76,
+    height: 76,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.28,
+    shadowRadius: 28,
+    elevation: 8,
   },
-  topBar: {
+  playNudge: { transform: [{ translateX: 2 }] },
+  options: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 12,
+    gap: 4,
+    padding: 4,
+    marginTop: spacing.lg,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  iconCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 2,
-  },
-  nowPlayingTitle: {
-    fontSize: typography.sizes.sm,
-  },
-  artworkContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 10,
-  },
-  artworkCard: {
-    width: 260,
-    height: 260,
-    borderRadius: 28,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-    elevation: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
-  },
-  emblemCircle: {
-    width: 110,
-    height: 110,
-    borderRadius: 55,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  mosqueBadge: {
-    fontSize: typography.sizes.md,
-  },
-  metaContainer: {
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    marginVertical: 6,
-  },
-  trackTitle: {
-    fontSize: typography.sizes.lg,
-    textAlign: 'center',
-    lineHeight: 26,
-    marginBottom: 6,
-  },
-  trackSpeaker: {
-    fontSize: typography.sizes.md,
-    textAlign: 'center',
-  },
-  seekContainer: {
-    marginVertical: 8,
-  },
-  seekTrack: {
-    height: 6,
-    borderRadius: 3,
-    width: '100%',
-    overflow: 'hidden',
-  },
-  seekFill: {
-    height: '100%',
-    borderRadius: 3,
-  },
-  timeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 8,
-  },
-  timeText: {
-    fontSize: 12,
-  },
-  controlsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
-    marginVertical: 10,
-  },
-  navButton: {
-    padding: 10,
-  },
-  seek15Button: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 8,
-  },
-  seek15Text: {
-    fontSize: 9,
-    fontWeight: 'bold',
-    marginTop: -8,
-  },
-  mainPlayButton: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-  },
-  optionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(0,0,0,0.05)',
-    paddingTop: 12,
-  },
-  optionItem: {
-    alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-  },
-  optionLabel: {
-    fontSize: 11,
-    marginTop: 4,
-  },
-  speedText: {
-    fontSize: 15,
-  },
-  popupOverlay: {
-    position: 'absolute',
-    bottom: 90,
-    left: 20,
-    right: 20,
-    borderRadius: 20,
-    borderWidth: 1,
-    padding: 16,
-    elevation: 10,
-    zIndex: 99,
-  },
-  popupTitle: {
-    fontSize: typography.sizes.md,
-    textAlign: 'right',
-    marginBottom: 12,
-  },
-  speedOptionsGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  speedOptionBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-  },
-  sleepOptionRow: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-  },
+  option: { flex: 1, minHeight: 56, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 4 },
+  ltr: { writingDirection: 'ltr' },
+  speedGrid: { flexDirection: 'row', gap: spacing.xs, direction: 'ltr', paddingBottom: spacing.xs },
+  speedBtn: { flex: 1, height: 52, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
 });

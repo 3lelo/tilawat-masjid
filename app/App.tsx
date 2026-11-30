@@ -4,15 +4,16 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   useFonts,
-  Cairo_400Regular,
-  Cairo_600SemiBold,
-  Cairo_700Bold,
-} from '@expo-google-fonts/cairo';
+  ReadexPro_300Light,
+  ReadexPro_400Regular,
+  ReadexPro_500Medium,
+} from '@expo-google-fonts/readex-pro';
 import * as SplashScreen from 'expo-splash-screen';
 import { ThemeProvider, useAppTheme } from './src/context/ThemeContext';
 import { AuthProvider } from './src/context/AuthContext';
 import { AudioPlayerProvider } from './src/context/AudioPlayerContext';
 import { RootNavigator } from './src/navigation/RootNavigator';
+import { AnimatedSplash } from './src/components/AnimatedSplash';
 
 // Keep the splash screen visible while loading resources
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -88,11 +89,12 @@ function MainApp() {
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
-    'Cairo-Regular': Cairo_400Regular,
-    'Cairo-Medium': Cairo_600SemiBold,
-    'Cairo-Bold': Cairo_700Bold,
+    'ReadexPro-Light': ReadexPro_300Light,
+    'ReadexPro-Regular': ReadexPro_400Regular,
+    'ReadexPro-Medium': ReadexPro_500Medium,
   });
   const [safetyTimeoutPassed, setSafetyTimeoutPassed] = useState(false);
+  const [splashDone, setSplashDone] = useState(false);
 
   useEffect(() => {
     // Safety timer to prevent splash screen from hanging indefinitely if fonts fail or delay
@@ -121,6 +123,7 @@ export default function App() {
           <AuthProvider>
             <AudioPlayerProvider>
               <MainApp />
+              {!splashDone && <AnimatedSplash ready onDone={() => setSplashDone(true)} />}
             </AudioPlayerProvider>
           </AuthProvider>
         </ThemeProvider>

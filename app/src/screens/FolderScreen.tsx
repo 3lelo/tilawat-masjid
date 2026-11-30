@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -6,18 +6,22 @@ import {
   SectionList,
   FlatList,
   RefreshControl,
-  TouchableOpacity,
+  ScrollView,
+  ListViewToken,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { ScreenBackground } from '../components/ScreenBackground';
-import { Header } from '../components/Header';
-import { SearchBar } from '../components/SearchBar';
+import { Header, Crumb } from '../components/Header';
 import { FolderCard } from '../components/FolderCard';
 import { AudioItemRow } from '../components/AudioItemRow';
 import { SkeletonList } from '../components/SkeletonLoader';
 import { EmptyState } from '../components/EmptyState';
+import { CoverArt } from '../components/CoverArt';
+import { MonthStrip, MonthColumn } from '../components/MonthStrip';
+import { IconButton } from '../components/ui/IconButton';
+import { Button } from '../components/ui/Button';
 import { useAppTheme } from '../context/ThemeContext';
 import { useAudioPlayer } from '../context/AudioPlayerContext';
+import { useLibraryActions } from '../context/LibraryActionsContext';
 import { Folder, AudioFile, supabase, isDemoMode } from '../lib/supabase';
 import {
   getCachedFolders,
@@ -27,30 +31,51 @@ import {
   MOCK_SUBFOLDERS,
   MOCK_AUDIO_FILES,
 } from '../lib/cache';
-import { typography } from '../theme/typography';
-import { getYearMonthSectionKey } from '../lib/formatters';
+import { textStyles } from '../theme/typography';
+import { radius, spacing } from '../theme/tokens';
+import {
+  getYearMonthSectionKey,
+  arabicMonthName,
+  countLabel,
+  formatTotalDuration,
+  RECORDING_FORMS,
+  COLLECTION_FORMS,
+} from '../lib/formatters';
+import { haptics } from '../lib/haptics';
 
 interface FolderScreenProps {
   route: any;
   navigation: any;
 }
 
+interface MonthSection {
+  key: string;
+  label: string;
+  year: number;
+  month: number;
+  data: AudioFile[];
+}
+
 export const FolderScreen: React.FC<FolderScreenProps> = ({ route, navigation }) => {
   const { folder, breadcrumbs = [] } = route.params as { folder: Folder; breadcrumbs?: Folder[] };
   const { colors } = useAppTheme();
-  const { currentTrack, isPlaying, playTrack, toggleFavourite } = useAudioPlayer();
+  const { currentTrack, isPlaying, isFavourite, playTrack, toggleFavourite } = useAudioPlayer();
+  const { openRecordingActions, openFolderActions, swipeActionFor, isDownloaded, selectedId } = useLibraryActions();
 
   const [subfolders, setSubfolders] = useState<Folder[]>([]);
   const [audioFiles, setAudioFiles] = useState<AudioFile[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [activeSection, setActiveSection] = useState<number>(0);
+
+  const sectionListRef = useRef<SectionList<AudioFile, MonthSection>>(null);
+  const jumpingRef = useRef(false);
 
   const isYearMonthFolder = folder.type === 'year_month';
   const updatedBreadcrumbs = useMemo(() => [...breadcrumbs, folder], [breadcrumbs, folder]);
 
   const loadFolderContent = useCallback(async () => {
     try {
-      // 1. Try loading cached subfolders and audio files
       const cachedSub = await getCachedFolders(folder.id);
       const cachedFiles = await getCachedAudioFiles(folder.id);
 
@@ -59,7 +84,6 @@ export const FolderScreen: React.FC<FolderScreenProps> = ({ route, navigation })
       if (cachedSub || cachedFiles) setIsLoading(false);
 
       if (!isDemoMode) {
-        // Fetch subfolders from Supabase
         const { data: subData } = await supabase
           .from('folders')
           .select('*')
@@ -72,7 +96,6 @@ export const FolderScreen: React.FC<FolderScreenProps> = ({ route, navigation })
           await setCachedFolders(folder.id, subData as Folder[]);
         }
 
-        // Fetch audio files for this folder
         const { data: filesData } = await supabase
           .from('audio_files')
           .select('*')
@@ -84,7 +107,6 @@ export const FolderScreen: React.FC<FolderScreenProps> = ({ route, navigation })
           await setCachedAudioFiles(folder.id, filesData as AudioFile[]);
         }
       } else {
-        // Demo mode fallback
         const mockSubs = MOCK_SUBFOLDERS[folder.id] || [];
         const mockFiles = MOCK_AUDIO_FILES[folder.id] || [];
         setSubfolders(mockSubs);
@@ -101,6 +123,7 @@ export const FolderScreen: React.FC<FolderScreenProps> = ({ route, navigation })
   }, [folder.id]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads external data (cache / network)
     loadFolderContent();
   }, [loadFolderContent]);
 
@@ -109,263 +132,354 @@ export const FolderScreen: React.FC<FolderScreenProps> = ({ route, navigation })
     loadFolderContent();
   };
 
-  const handleScopedSearch = (query: string) => {
-    if (query.trim()) {
-      navigation.navigate('SearchScreen', {
-        initialQuery: query.trim(),
-        scopePath: folder.path,
-        folderName: folder.name,
-      });
-    }
-  };
+  const openScopedSearch = (target: Folder = folder) =>
+    navigation.navigate('SearchScreen', { initialQuery: '', scopePath: target.path, folderName: target.name });
 
-  // Group audio files by month if year_month folder
-  const groupedSections = useMemo(() => {
+  const openSubfolder = (sub: Folder) =>
+    navigation.push('FolderScreen', { folder: sub, breadcrumbs: updatedBreadcrumbs });
+
+  // Group by month (unchanged logic: key from recorded_at, newest month first).
+  const groupedSections = useMemo<MonthSection[]>(() => {
     if (!isYearMonthFolder) return [];
-
-    const map = new Map<string, { label: string; year: number; month: number; data: AudioFile[] }>();
-
+    const map = new Map<string, MonthSection>();
     for (const file of audioFiles) {
-      const sectionInfo = getYearMonthSectionKey(file.recorded_at);
-      if (!map.has(sectionInfo.key)) {
-        map.set(sectionInfo.key, {
-          label: sectionInfo.label,
-          year: sectionInfo.year,
-          month: sectionInfo.month,
-          data: [],
-        });
+      const info = getYearMonthSectionKey(file.recorded_at);
+      if (!map.has(info.key)) {
+        map.set(info.key, { key: info.key, label: info.label, year: info.year, month: info.month, data: [] });
       }
-      map.get(sectionInfo.key)!.data.push(file);
+      map.get(info.key)!.data.push(file);
     }
-
-    // Sort sections newest month first
     return Array.from(map.values()).sort((a, b) => {
       if (a.year !== b.year) return b.year - a.year;
       return b.month - a.month;
     });
   }, [audioFiles, isYearMonthFolder]);
 
-  return (
-    <ScreenBackground>
-      <Header
-        title={folder.name}
-        subtitle={isYearMonthFolder ? 'سنة مرتبة تلقائياً بالأشهر' : undefined}
-        showBack={true}
-        onBack={() => navigation.goBack()}
-      />
+  // Month chart columns: all 12 months when the archive is a single year,
+  // otherwise one column per month that has recordings.
+  const monthColumns = useMemo<MonthColumn[]>(() => {
+    if (!isYearMonthFolder || groupedSections.length === 0) return [];
+    const realYears = new Set(groupedSections.filter((s) => s.year > 0).map((s) => s.year));
+    const label = (s: MonthSection) => `${s.label}، ${countLabel(s.data.length, RECORDING_FORMS)}`;
+    if (realYears.size === 1 && groupedSections.every((s) => s.year > 0)) {
+      const year = [...realYears][0];
+      return Array.from({ length: 12 }, (_, i) => {
+        const m = i + 1;
+        const idx = groupedSections.findIndex((s) => s.month === m);
+        const s = idx >= 0 ? groupedSections[idx] : null;
+        return {
+          key: `${year}-${m}`,
+          short: String(m),
+          label: s ? label(s) : `${arabicMonthName(m)} ${year}، لا تسجيلات`,
+          count: s ? s.data.length : 0,
+          sectionIndex: idx,
+        };
+      });
+    }
+    // Chronological order, oldest first, so it reads like a calendar.
+    return groupedSections
+      .map((s, idx) => ({
+        key: s.key,
+        short: s.month ? String(s.month) : '–',
+        label: label(s),
+        count: s.data.length,
+        sectionIndex: idx,
+      }))
+      .reverse();
+  }, [groupedSections, isYearMonthFolder]);
 
-      {/* Scoped Search Bar */}
-      <SearchBar
-        placeholder={`ابحث داخل "${folder.name}"...`}
-        onSearch={handleScopedSearch}
-      />
+  const jumpToSection = (sectionIndex: number) => {
+    if (sectionIndex < 0 || sectionIndex >= groupedSections.length) return;
+    haptics.selection();
+    jumpingRef.current = true;
+    setActiveSection(sectionIndex);
+    sectionListRef.current?.scrollToLocation({ sectionIndex, itemIndex: 0, viewOffset: 0, animated: true });
+    setTimeout(() => {
+      jumpingRef.current = false;
+    }, 600);
+  };
 
-      {/* Breadcrumbs Row */}
-      {updatedBreadcrumbs.length > 1 && (
-        <View style={styles.breadcrumbRow}>
-          <TouchableOpacity onPress={() => navigation.popToTop()}>
-            <Text style={[styles.breadcrumbText, { color: colors.primary }]}>الرئيسية</Text>
-          </TouchableOpacity>
-          {updatedBreadcrumbs.slice(0, -1).map((crumb, idx) => (
-            <React.Fragment key={crumb.id}>
-              <Ionicons name="chevron-back" size={14} color={colors.textMuted} style={styles.crumbSep} />
-              <TouchableOpacity
-                onPress={() => {
-                  const popCount = updatedBreadcrumbs.length - 1 - idx;
-                  if (popCount > 0) navigation.pop(popCount);
-                }}
-              >
-                <Text style={[styles.breadcrumbText, { color: colors.textMuted }]} numberOfLines={1}>
-                  {crumb.name}
-                </Text>
-              </TouchableOpacity>
-            </React.Fragment>
+  const sectionsRef = useRef<MonthSection[]>([]);
+  useEffect(() => {
+    sectionsRef.current = groupedSections;
+  }, [groupedSections]);
+
+  // Stable callback (FlatList forbids changing it); keeps the month chart in
+  // sync with the month at the top of the list while scrolling.
+  const [onViewableItemsChanged] = useState(() => ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
+    if (jumpingRef.current) return;
+    const first = viewableItems.find((v) => v.section);
+    if (!first) return;
+    const key = (first.section as MonthSection).key;
+    setActiveSection((prev) => {
+      const idx = sectionsRef.current.findIndex((s) => s.key === key);
+      return idx >= 0 ? idx : prev;
+    });
+  });
+
+  const crumbs: Crumb[] = [
+    { label: 'المكتبة', onPress: () => navigation.popToTop() },
+    ...updatedBreadcrumbs.map((c, idx) => ({
+      label: c.name,
+      onPress:
+        idx < updatedBreadcrumbs.length - 1
+          ? () => {
+              const popCount = updatedBreadcrumbs.length - 1 - idx;
+              if (popCount > 0) navigation.pop(popCount);
+            }
+          : undefined,
+    })),
+  ];
+
+  const header = (
+    <Header
+      transparent
+      showBack
+      onBack={() => navigation.goBack()}
+      breadcrumbs={crumbs}
+      actions={
+        <IconButton icon="search" accessibilityLabel={`البحث داخل ${folder.name}`} onPress={() => openScopedSearch()} />
+      }
+    />
+  );
+
+  const renderRow = (item: AudioFile, index: number, queue: AudioFile[], leading: 'number' | 'date') => {
+    const current = currentTrack?.id === item.id;
+    return (
+      <AudioItemRow
+        audio={item}
+        index={index}
+        leading={leading}
+        hideDate={leading === 'date'}
+        isCurrent={current}
+        isPlaying={isPlaying}
+        isFavourite={current && isFavourite}
+        onPress={() => playTrack(item, queue)}
+        onToggleFavourite={current ? toggleFavourite : undefined}
+        onMore={() => openRecordingActions(item, queue)}
+        swipeAction={swipeActionFor(item)}
+        downloaded={isDownloaded(item.id)}
+        selected={selectedId === item.id}
+      />
+    );
+  };
+
+  const subfolderStrip =
+    subfolders.length > 0 ? (
+      <View style={styles.block}>
+        <Text style={[textStyles.itemStrong, styles.blockTitle, { color: colors.text, fontSize: 16 }]} accessibilityRole="header">
+          داخل هذه المجموعة
+        </Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hList}>
+          {subfolders.map((sub) => (
+            <FolderCard
+              key={sub.id}
+              folder={sub}
+              variant="compact"
+              onPress={() => openSubfolder(sub)}
+              onLongPress={() =>
+                openFolderActions({ folder: sub, onOpen: () => openSubfolder(sub), onSearch: () => openScopedSearch(sub) })
+              }
+            />
           ))}
-        </View>
-      )}
+        </ScrollView>
+      </View>
+    ) : null;
 
-      {isYearMonthFolder ? (
-        // Year-Month View: SectionList grouped by month
+  const refresh = (
+    <RefreshControl
+      refreshing={isRefreshing}
+      onRefresh={onRefresh}
+      tintColor={colors.primary}
+      colors={[colors.primary]}
+      progressBackgroundColor={colors.surface}
+    />
+  );
+
+  // ───────────── Year archive ─────────────
+  if (isYearMonthFolder) {
+    const total = audioFiles.length;
+    return (
+      <ScreenBackground wash="mist" showPattern={false} washHeight={360}>
+        {header}
         <SectionList
+          ref={sectionListRef}
           sections={groupedSections}
           keyExtractor={(item) => item.id}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.primary}
-              colors={[colors.primary]}
-            />
-          }
+          stickySectionHeadersEnabled
+          refreshControl={refresh}
+          onViewableItemsChanged={onViewableItemsChanged}
+          viewabilityConfig={{ itemVisiblePercentThreshold: 10 }}
+          onScrollToIndexFailed={() => {}}
           ListHeaderComponent={
-            subfolders.length > 0 ? (
-              <View style={styles.subfolderSection}>
-                <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: typography.fontFamilyBold }]}>
-                  المجلدات الفرعية
+            <View style={styles.yearHead}>
+              <View style={styles.yearTitle}>
+                <Text style={[textStyles.overline, { color: colors.blueText }]}>أرشيف سنوي</Text>
+                <Text style={[textStyles.display, styles.yearNumber, { color: colors.text }]} accessibilityRole="header">
+                  {folder.name}
                 </Text>
-                {subfolders.map((sub) => (
-                  <FolderCard
-                    key={sub.id}
-                    folder={sub}
-                    onPress={() =>
-                      navigation.push('FolderScreen', {
-                        folder: sub,
-                        breadcrumbs: updatedBreadcrumbs,
-                      })
-                    }
-                  />
-                ))}
+                {total > 0 && (
+                  <Text style={[textStyles.meta, { color: colors.textMuted }]}>
+                    {countLabel(total, RECORDING_FORMS)} في {groupedSections.length} {groupedSections.length <= 10 ? 'أشهر' : 'شهراً'}
+                  </Text>
+                )}
               </View>
-            ) : undefined
-          }
-          renderSectionHeader={({ section: { label, data } }) => (
-            <View style={[styles.monthHeaderContainer, { backgroundColor: colors.surfaceSecondary }]}>
-              <Ionicons name="calendar-outline" size={16} color={colors.accent} />
-              <Text style={[styles.monthHeaderText, { color: colors.accent, fontFamily: typography.fontFamilyBold }]}>
-                {label} ({data.length} تلاوة)
-              </Text>
+              {subfolderStrip}
+              {monthColumns.length > 0 && (
+                <View style={styles.stripWrap}>
+                  <MonthStrip columns={monthColumns} activeSection={activeSection} onSelect={jumpToSection} />
+                </View>
+              )}
             </View>
-          )}
-          renderItem={({ item }) => (
-            <AudioItemRow
-              audio={item}
-              isCurrent={currentTrack?.id === item.id}
-              isPlaying={isPlaying}
-              onPress={() => playTrack(item, audioFiles)}
-              onToggleFavourite={toggleFavourite}
-            />
+          }
+          renderSectionHeader={({ section }) => {
+            const idx = groupedSections.indexOf(section);
+            return (
+              <View style={[styles.monthHeader, { backgroundColor: colors.background, borderBottomColor: colors.borderLight }]}>
+                <View style={styles.monthTitle}>
+                  <Text style={[textStyles.title, { color: colors.text }]} accessibilityRole="header">
+                    {section.label}
+                  </Text>
+                  <Text style={[textStyles.meta, { color: colors.textMuted }]}>
+                    {countLabel(section.data.length, RECORDING_FORMS)}
+                  </Text>
+                </View>
+                <IconButton
+                  icon="chevron-up"
+                  accessibilityLabel="الشهر الأحدث"
+                  color={colors.primary}
+                  disabled={idx <= 0}
+                  onPress={() => jumpToSection(idx - 1)}
+                  size={40}
+                />
+                <IconButton
+                  icon="chevron-down"
+                  accessibilityLabel="الشهر الأقدم"
+                  color={colors.primary}
+                  disabled={idx >= groupedSections.length - 1}
+                  onPress={() => jumpToSection(idx + 1)}
+                  size={40}
+                />
+              </View>
+            );
+          }}
+          renderItem={({ item, index, section }) => (
+            <View style={styles.rowWrap}>{renderRow(item, index, section.data, 'date')}</View>
           )}
           ListEmptyComponent={
             isLoading ? (
-              <SkeletonList count={3} />
+              <SkeletonList count={4} />
             ) : (
-              <EmptyState
-                icon="calendar-outline"
-                title="لا توجد تلاوات في هذه السنة"
-                description="لم يتم رفع تسجيلات بعد لهذا المجلد."
-              />
+              <EmptyState kind="empty" title="لا توجد تسجيلات في هذه السنة" description="لم تُرفع تسجيلات لهذا الأرشيف بعد." />
             )
           }
           contentContainerStyle={styles.listContent}
         />
-      ) : (
-        // Normal Folder View: FlatList with subfolders then files
-        <FlatList
-          data={audioFiles}
-          keyExtractor={(item) => item.id}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefreshing}
-              onRefresh={onRefresh}
-              tintColor={colors.primary}
-              colors={[colors.primary]}
-            />
-          }
-          ListHeaderComponent={
-            <>
-              {subfolders.length > 0 && (
-                <View style={styles.subfolderSection}>
-                  <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: typography.fontFamilyBold }]}>
-                    المجلدات الفرعية
-                  </Text>
-                  {subfolders.map((sub) => (
-                    <FolderCard
-                      key={sub.id}
-                      folder={sub}
-                      onPress={() =>
-                        navigation.push('FolderScreen', {
-                          folder: sub,
-                          breadcrumbs: updatedBreadcrumbs,
-                        })
-                      }
-                    />
-                  ))}
-                </View>
-              )}
+      </ScreenBackground>
+    );
+  }
 
-              {audioFiles.length > 0 && (
-                <View style={styles.filesSectionHeader}>
-                  <Text style={[styles.sectionTitle, { color: colors.text, fontFamily: typography.fontFamilyBold }]}>
-                    التسجيلات والتلاوات ({audioFiles.length})
-                  </Text>
-                  <Ionicons name="musical-notes-outline" size={18} color={colors.primary} />
-                </View>
-              )}
-            </>
-          }
-          renderItem={({ item }) => (
-            <AudioItemRow
-              audio={item}
-              isCurrent={currentTrack?.id === item.id}
-              isPlaying={isPlaying}
-              onPress={() => playTrack(item, audioFiles)}
-              onToggleFavourite={toggleFavourite}
-            />
-          )}
-          ListEmptyComponent={
-            isLoading ? (
-              <SkeletonList count={3} />
-            ) : subfolders.length === 0 ? (
-              <EmptyState
-                icon="folder-open-outline"
-                title="المجلد فارغ"
-                description="لم يتم إضافة تسجيلات أو مجلدات فرعية هنا بعد."
-              />
-            ) : undefined
-          }
-          contentContainerStyle={styles.listContent}
-        />
-      )}
+  // ───────────── Regular collection ─────────────
+  const totalSeconds = audioFiles.reduce((sum, f) => sum + (f.duration_seconds || 0), 0);
+  const counts = [
+    subfolders.length > 0 ? countLabel(subfolders.length, COLLECTION_FORMS) + ' فرعية' : null,
+    audioFiles.length > 0 ? countLabel(audioFiles.length, RECORDING_FORMS) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <ScreenBackground washHeight={380}>
+      {header}
+      <FlatList
+        data={audioFiles}
+        keyExtractor={(item) => item.id}
+        refreshControl={refresh}
+        ListHeaderComponent={
+          <>
+            <View style={styles.hero}>
+              <CoverArt seed={folder.id} size={136} radius={radius.xl} imageUrl={folder.cover_image_url} />
+              <View style={styles.heroText}>
+                <Text style={[textStyles.overline, { color: colors.blueText }]}>مجموعة</Text>
+                <Text style={[textStyles.title, { color: colors.text, fontSize: 24, lineHeight: 34 }]} numberOfLines={3} accessibilityRole="header">
+                  {folder.name}
+                </Text>
+                {!!counts && <Text style={[textStyles.meta, { color: colors.textMuted }]}>{counts}</Text>}
+              </View>
+            </View>
+
+            {audioFiles.length > 0 && (
+              <View style={styles.heroActions}>
+                <Button
+                  label="تشغيل الكل"
+                  icon="play"
+                  onPress={() => playTrack(audioFiles[0], audioFiles)}
+                />
+              </View>
+            )}
+
+            {subfolderStrip}
+
+            {audioFiles.length > 0 && (
+              <View style={styles.listHead}>
+                <Text style={[textStyles.itemStrong, { color: colors.text, fontSize: 16 }]} accessibilityRole="header">
+                  التسجيلات
+                </Text>
+                {totalSeconds > 0 && (
+                  <Text style={[textStyles.meta, { color: colors.textMuted }]}>{formatTotalDuration(totalSeconds)} إجمالاً</Text>
+                )}
+              </View>
+            )}
+          </>
+        }
+        renderItem={({ item, index }) => <View style={styles.rowWrap}>{renderRow(item, index, audioFiles, 'number')}</View>}
+        ListEmptyComponent={
+          isLoading ? (
+            <SkeletonList count={4} />
+          ) : subfolders.length === 0 ? (
+            <EmptyState kind="empty" title="المجموعة فارغة" description="لم تُضف تسجيلات هنا بعد. ستظهر فور رفعها." />
+          ) : undefined
+        }
+        contentContainerStyle={styles.listContent}
+      />
     </ScreenBackground>
   );
 };
 
 const styles = StyleSheet.create({
-  listContent: {
-    paddingBottom: 90,
-  },
-  breadcrumbRow: {
+  listContent: { paddingBottom: spacing.xl },
+  rowWrap: { paddingHorizontal: spacing.sm },
+  hero: {
     flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 6,
-    flexWrap: 'wrap',
+    alignItems: 'flex-end',
+    gap: spacing.md,
+    paddingHorizontal: spacing.gutter,
+    paddingTop: spacing.sm,
   },
-  breadcrumbText: {
-    fontSize: 12,
-  },
-  crumbSep: {
-    marginHorizontal: 6,
-  },
-  subfolderSection: {
-    marginVertical: 8,
-  },
-  sectionTitle: {
-    fontSize: typography.sizes.md,
-    paddingHorizontal: 20,
-    marginBottom: 8,
-    writingDirection: 'rtl',
-  },
-  filesSectionHeader: {
+  heroText: { flex: 1, minWidth: 0, gap: 4, paddingBottom: 4 },
+  heroActions: { flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.gutter, paddingTop: spacing.gutter },
+  block: { gap: spacing.sm, paddingTop: spacing.xl },
+  blockTitle: { paddingHorizontal: spacing.gutter },
+  hList: { paddingHorizontal: spacing.gutter, gap: spacing.sm },
+  listHead: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'baseline',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    marginTop: 14,
-    marginBottom: 8,
+    paddingHorizontal: spacing.gutter,
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.xs,
   },
-  monthHeaderContainer: {
+  yearHead: { paddingBottom: spacing.md },
+  yearTitle: { paddingHorizontal: spacing.gutter, paddingTop: spacing.xs, gap: 2 },
+  yearNumber: { fontSize: 56, lineHeight: 64, fontVariant: ['tabular-nums'] },
+  stripWrap: { paddingHorizontal: spacing.sm, paddingTop: spacing.lg },
+  monthHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    marginHorizontal: 16,
-    borderRadius: 10,
-    marginVertical: 10,
-    gap: 8,
+    paddingStart: spacing.gutter,
+    paddingEnd: spacing.xs,
+    paddingVertical: spacing.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  monthHeaderText: {
-    fontSize: typography.sizes.sm,
-    writingDirection: 'rtl',
-  },
+  monthTitle: { flex: 1, flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
 });

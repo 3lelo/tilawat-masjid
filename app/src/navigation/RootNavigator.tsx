@@ -1,9 +1,8 @@
 import React from 'react';
-import { View, StyleSheet, I18nManager } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+import { View, StyleSheet, Platform } from 'react-native';
+import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { Ionicons } from '@expo/vector-icons';
 
 import { useAppTheme } from '../context/ThemeContext';
 import { HomeScreen } from '../screens/HomeScreen';
@@ -12,17 +11,32 @@ import { SearchScreen } from '../screens/SearchScreen';
 import { ReelsScreen } from '../screens/ReelsScreen';
 import { FavouritesScreen } from '../screens/FavouritesScreen';
 import { AccountScreen } from '../screens/AccountScreen';
-import { MiniPlayer } from '../components/MiniPlayer';
+import { BottomDock } from '../components/BottomDock';
 import { FullPlayerModal } from '../components/FullPlayerModal';
-import { typography } from '../theme/typography';
+import { ToastProvider } from '../components/ui/Toast';
+import { LibraryActionsProvider } from '../context/LibraryActionsContext';
+import { PlayerSheetProvider } from '../context/PlayerSheetContext';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
 
 // Home Stack (Home -> Folder -> Subfolder -> Search)
 function HomeStackNavigator() {
+  const reduced = useReducedMotion();
+  // The app runs in forced RTL: new screens enter from the left and the back
+  // gesture swipes toward the right. iOS's native default already mirrors
+  // for RTL (including the edge-swipe back); Android needs it set explicitly.
+  const animation = reduced ? 'fade' : Platform.OS === 'ios' ? 'default' : 'slide_from_left';
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
+    <Stack.Navigator
+      screenOptions={{
+        headerShown: false,
+        animation,
+        gestureEnabled: true,
+        fullScreenGestureEnabled: false,
+      }}
+    >
       <Stack.Screen name="HomeScreen" component={HomeScreen} />
       <Stack.Screen name="FolderScreen" component={FolderScreen} />
       <Stack.Screen name="SearchScreen" component={SearchScreen} />
@@ -32,47 +46,35 @@ function HomeStackNavigator() {
 
 export const RootNavigator: React.FC = () => {
   const { colors, isDark } = useAppTheme();
+  const base = isDark ? DarkTheme : DefaultTheme;
+  const navTheme = {
+    ...base,
+    colors: {
+      ...base.colors,
+      background: colors.background,
+      card: colors.surface,
+      text: colors.text,
+      border: colors.border,
+      primary: colors.primary,
+    },
+  };
 
   return (
-    <NavigationContainer>
-      <View style={styles.container}>
+    <PlayerSheetProvider>
+    <ToastProvider>
+    <LibraryActionsProvider>
+    <NavigationContainer theme={navTheme}>
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
         <Tab.Navigator
           initialRouteName="HomeTab"
-          screenOptions={({ route }) => ({
-            headerShown: false,
-            tabBarActiveTintColor: colors.tabBarActive,
-            tabBarInactiveTintColor: colors.tabBarInactive,
-            tabBarStyle: {
-              backgroundColor: colors.tabBarBackground,
-              borderTopColor: colors.tabBarBorder,
-              height: 60,
-              paddingBottom: 8,
-              paddingTop: 6,
-            },
-            tabBarLabelStyle: {
-              fontSize: 12,
-              fontFamily: typography.fontFamilyMedium,
-            },
-            tabBarIcon: ({ color, size, focused }) => {
-              let iconName: keyof typeof Ionicons.glyphMap = 'home';
-              if (route.name === 'HomeTab') {
-                iconName = focused ? 'home' : 'home-outline';
-              } else if (route.name === 'ReelsTab') {
-                iconName = focused ? 'videocam' : 'videocam-outline';
-              } else if (route.name === 'FavouritesTab') {
-                iconName = focused ? 'heart' : 'heart-outline';
-              } else if (route.name === 'AccountTab') {
-                iconName = focused ? 'person' : 'person-outline';
-              }
-              return <Ionicons name={iconName} size={size} color={color} />;
-            },
-          })}
+          tabBar={(props) => <BottomDock {...props} />}
+          screenOptions={{ headerShown: false }}
         >
-          {/* RTL Order: الرئيسية, المقاطع, المفضلة, حسابي */}
+          {/* RTL Order: المكتبة, المقاطع, المفضلة, حسابي */}
           <Tab.Screen
             name="HomeTab"
             component={HomeStackNavigator}
-            options={{ tabBarLabel: 'الرئيسية' }}
+            options={{ tabBarLabel: 'المكتبة' }}
           />
           <Tab.Screen
             name="ReelsTab"
@@ -91,13 +93,13 @@ export const RootNavigator: React.FC = () => {
           />
         </Tab.Navigator>
 
-        {/* Persistent Mini Player above Tab Bar */}
-        <MiniPlayer />
-
-        {/* Full-Screen Player Modal */}
+        {/* Full player: overlay sheet sharing its position with the mini-player */}
         <FullPlayerModal />
       </View>
     </NavigationContainer>
+    </LibraryActionsProvider>
+    </ToastProvider>
+    </PlayerSheetProvider>
   );
 };
 

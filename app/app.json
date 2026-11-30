@@ -9,7 +9,7 @@
     "android": {
       "package": "com.tilawat.masjid",
       "adaptiveIcon": {
-        "backgroundColor": "#1B5E20",
+        "backgroundColor": "#456B57",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -35,8 +35,13 @@
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
+          "imageWidth": 112,
           "resizeMode": "contain",
-          "backgroundColor": "#F6F8F3"
+          "backgroundColor": "#F1F5F2",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#121A16"
+          }
         }
       ]
     ],
