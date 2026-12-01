@@ -163,7 +163,7 @@ export const AccountScreen: React.FC = () => {
               { backgroundColor: colors.blueSoft, borderColor: colors.blueSoft },
             ]}
             onPress={() => {
-              Linking.openURL('https://tilawat-admin.vercel.app').catch(() => {
+              Linking.openURL('https://tilawat-masjid.vercel.app').catch(() => {
                 Alert.alert('رابط لوحة الإدارة', 'لوحة التحكم متاحة عبر المتصفح: https://tilawat-admin.vercel.app');
               });
             }}
