@@ -1,4 +1,5 @@
 import { AudioFile, Folder, Reel } from './types';
+import type { AppRelease } from './releases';
 
 /**
  * Sample content for demo mode only (no Supabase env configured), so the
@@ -63,4 +64,26 @@ export const DEMO_AUDIO: AudioFile[] = [
 
 export const DEMO_REELS: Reel[] = [
   { id: 'r-1', url: 'https://www.youtube.com/shorts/5O3R_b7pI-0', platform: 'youtube', title: 'تلاوة مؤثرة من سورة طه', sort_order: 1, created_at: '2025-02-01T00:00:00Z' },
+];
+
+/** Sample releases (demo mode only) so /download can be previewed locally. */
+export const DEMO_RELEASES: AppRelease[] = [
+  {
+    tag: 'v1.0.0',
+    version: '1.0.0',
+    title: 'الإصدار الأول',
+    publishedAt: '2026-12-05T10:00:00Z',
+    prerelease: false,
+    notes: `أول إصدار من تطبيق تلاوات المسجد الكبير.
+
+### ما الجديد
+- مكتبة صوتية للتلاوات والخطب والدروس مرتبة في مجموعات
+- أرشيف سنوي مرتب بالأشهر مع مخطط للأشهر
+- مشغّل كامل مع التحكم بالسرعة ومؤقّت النوم والتكرار
+- تنزيل التسجيلات للاستماع دون اتصال
+- المفضلة ومتابعة الاستماع من حيث توقفت
+- البحث في المكتبة كلها أو داخل أي مجموعة
+- الوضع الداكن`,
+    apk: { id: 1, name: 'tilawat-masjid-v1.0.0.apk', sizeBytes: 58_400_000, downloadCount: 0, browserUrl: '#' },
+  },
 ];

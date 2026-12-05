@@ -27,6 +27,8 @@ import {
   CalendarDays,
   User,
   Copy,
+  Smartphone,
+  ArrowUpLeft,
 } from 'lucide-react';
 import { BrandMark, Lattice, Rosette } from '@/components/Brand';
 import { CoverTile, YearTile } from '@/components/CoverTile';
@@ -818,6 +820,12 @@ export default function AdminDashboard() {
               <span className="count">{count}</span>
             </button>
           ))}
+          {/* Public page — opens outside the panel */}
+          <a href="/download" target="_blank" rel="noreferrer" className="nav-item nav-link">
+            <Smartphone size={20} />
+            <span>صفحة تحميل التطبيق</span>
+            <ArrowUpLeft size={16} className="nav-ext" aria-hidden="true" />
+          </a>
         </nav>
 
         <div className="sidebar-foot">
@@ -1286,6 +1294,11 @@ export default function AdminDashboard() {
           )}
           {/* Phone layout: the sidebar (and its credits) is hidden, so credits live here */}
           <footer className="mobile-credits">
+            <a href="/download" target="_blank" rel="noreferrer" className="mobile-download">
+              <Smartphone size={18} aria-hidden="true" />
+              <span style={{ flex: 1 }}>صفحة تحميل التطبيق</span>
+              <ArrowUpLeft size={16} aria-hidden="true" />
+            </a>
             <div className="mobile-credits-brand">
               <BrandMark size={28} />
               <span className="t-meta">تلاوات المسجد الكبير · لوحة التحكم</span>

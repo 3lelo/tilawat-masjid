@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase, isDemoMode } from '@/lib/supabaseClient';
-import { LogIn, ShieldAlert, Loader2 } from 'lucide-react';
+import { LogIn, ShieldAlert, Loader2, Smartphone } from 'lucide-react';
+import Link from 'next/link';
 import { BrandMark, Lattice, Rosette } from '@/components/Brand';
 import { Credits } from '@/components/Credits';
 import { AccessDenied } from '@/components/AccessDenied';
@@ -136,6 +137,11 @@ export default function LoginPage() {
           {loading ? <Loader2 size={18} className="spin" /> : <LogIn size={18} />}
           <span>{loading ? 'جارٍ التحقق…' : 'الدخول بحساب Google'}</span>
         </button>
+
+        <Link href="/download" className="btn btn-tertiary btn-sm">
+          <Smartphone size={16} aria-hidden="true" />
+          <span>تحميل تطبيق الجوال</span>
+        </Link>
 
         <div style={{ width: '100%', borderTop: '1px solid var(--border-soft)', paddingTop: 16 }}>
           <Credits variant="inline" />

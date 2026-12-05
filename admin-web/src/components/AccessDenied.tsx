@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { CheckCircle2, ShieldOff, LogOut } from 'lucide-react';
+import { CheckCircle2, ShieldOff, LogOut, Smartphone } from 'lucide-react';
 import { BrandMark, Lattice } from './Brand';
 import { Credits } from './Credits';
 
@@ -47,6 +47,11 @@ export function AccessDenied({ email, onBack }: { email?: string | null; onBack:
           <LogOut size={18} aria-hidden="true" />
           <span>العودة إلى تسجيل الدخول</span>
         </button>
+
+        <a href="/download" className="btn btn-tertiary btn-sm">
+          <Smartphone size={16} aria-hidden="true" />
+          <span>تحميل تطبيق الجوال</span>
+        </a>
 
         <div className="denied-divider" aria-hidden="true" />
         <Credits variant="card" />
